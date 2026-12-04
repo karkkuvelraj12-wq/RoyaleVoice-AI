@@ -1,0 +1,6 @@
+{
+  "name": "royalevoice-dashboard",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": { "dev": "node server.cjs", "start": "node server.cjs", "check": "node --check app.js && node --check server.cjs" }
+}

@@ -1,46 +1,59 @@
-# RoyaleVoice M3
+# RoyaleVoice — M4 dashboard
 
-Working local controller simulator for the four-member hackathon project.
-Python 3.11.9 Windows x64 portable runtime is included. No package installation is required.
+Local browser frontend for the hackathon. No dependency installation required beyond Node.js. It does not control a device or live game. This is a browser dashboard; embedding or rewriting it in PySide6 is separate integration work.
 
 ## Run
 
-Double-click `run_demo.bat`, or open this folder in VS Code and run these PowerShell commands.
+From this folder in PowerShell:
 
 ```powershell
-.\runtime\python.exe --version
-.\runtime\python.exe main.py
-.\runtime\python.exe -m unittest discover -s tests -v
+npm run dev
 ```
 
-Edit `example.json` to change commands or the simulated M2 snapshot. Run a separate input with `--input path.json`. Output is printed and saved to `last_result.json`.
+Open http://127.0.0.1:5173. To check JavaScript and command contracts:
 
-## M1 and M4 integration
-
-```python
-from controller import ActionEngine
-
-engine = ActionEngine()
-results = engine.execute(
-    [{"card": "Valkyrie", "location": "middle", "action": "deploy"}],
-    {"elixir": 10, "hand": ["Valkyrie", "Fireball", "Knight", "Archers"]},
-)
+```powershell
+npm run check
+node --test tests/commands.test.cjs
 ```
 
-The M2 hand must be ordered left to right. Slots in results are zero-based. Each result includes card, status and latency_ms. Additional fields describe position and remaining elixir or the failure reason. A failed command stops the sequence and remaining commands are skipped.
+## Working demo
 
-M4 should serialize submissions and supply a fresh M2 snapshot for every call. Repeating a submission executes it again. The controller conservatively marks a deployed card unavailable for the remainder of a sequence because replacement cards are unknown. It does not predict elixir regeneration. Invalid state raises ValueError for the caller to display.
+Type `Drop Valkyrie in the middle, then Fireball the right bridge.` and press Enter. Commands run sequentially, place markers in the arena, spend simulated elixir, and appear in the activity log. Refill elixir manually. Reset session cancels remaining simulated actions. Action history exports JSON. Four demo cards are supported: Valkyrie, Fireball, Knight, Archers. Locations: middle, left, right, back, left bridge, right bridge. The hand does not cycle. Timing includes a deliberate 400 ms preview pause and is not speech-recognition or real-device latency.
 
-## Arena mapping
+## M1/M2/M3 integration
 
-The simulator uses a 600 by 800 coordinate space with the player at the bottom. Supported names are middle, center, left bridge, right bridge, back left and back right. Coordinates are illustrative simulator positions. Device deployment requires calibration against the actual authorized test screen, including viewport offsets and card slots.
+The dashboard exposes `window.RoyaleVoice` for an embedding host or JavaScript adapter:
 
-## Scope and measurements
+```javascript
+await window.RoyaleVoice.submitCommands([
+  {card: 'Valkyrie', location: 'middle', action: 'deploy'}
+]);
+window.RoyaleVoice.updateVision({
+  elixir: 10, hand: ['Valkyrie', 'Fireball', 'Knight', 'Archers']
+});
+window.RoyaleVoice.ingestAction({
+  card: 'Valkyrie', status: 'success', latency_ms: 125
+});
+```
 
-Simulator success means a deployment was recorded locally. The simulator stores deployments in memory and the CLI exports them to JSON. Latency measures local validation and simulator execution with perf_counter. It excludes speech recognition, vision, device transport and game confirmation.
+Values above are examples, not measured outcomes. `submitCommands` always uses the simulator. `ingestAction` displays a backend result without simulating a second deployment. `getState()` returns a copy of the current state.
 
-The four demo card costs are configured in controller/action_engine.py. Pass a verified costs dictionary to ActionEngine to extend the deck. All commands come from the caller. The controller makes no strategic choices.
+Connections accepts a local WebSocket URL (default `ws://127.0.0.1:8765`). **A Python bridge is not included**; the teammate integrating the backend must implement these messages. The frontend sends:
 
-Real gameplay execution is limited to an authorized testing environment. This delivery uses the local simulator because authorization has not been provided. A future device backend must implement deploy(card, slot, position), calibrate its input coordinates, handle partial tap failures and verify outcomes before reporting confirmed deployment. ADB and scrcpy are not needed for this local demo.
+```json
+{"type":"start_listening"}
+{"type":"stop_listening"}
+```
 
-The included embedded Python runtime supports this standard-library project. Full Python installation is needed for the team's later pip and virtual-environment workflow.
+The bridge may send:
+
+```json
+{"type":"voice","transcript":"Drop Valkyrie in the middle","commands":[{"card":"Valkyrie","location":"middle","action":"deploy"}]}
+{"type":"vision","data":{"elixir":10,"hand":["Valkyrie","Fireball","Knight","Archers"]}}
+{"type":"action_result","data":{"card":"Valkyrie","status":"success","latency_ms":125}}
+```
+
+`location` and `message` are optional on action results. Microphone capture and offline Vosk recognition belong to M1. A connected bridge does not prove that Vosk or the microphone is ready. The browser never sends deployment requests to an external controller. Incoming voice commands run in the simulator. Elixir and hand are snapshot inputs; simulator actions locally consume that snapshot. Unsupported cards can be displayed from vision but cannot be deployed by this demo.
+
+The interface uses optional Google Fonts with system fallbacks; its functions and locally drawn card/arena graphics work without that network request. No cloud speech service is used.
