@@ -1,9 +1,16 @@
+
 const CARD_CATALOG = {
-  Valkyrie: { cost: 4, aliases: ['valkyrie', 'valk', 'valkery', 'val kerry'], color: '#f0a66a', glyph: 'V' },
+  Valkyrie: { cost: 4, aliases: ['valkyrie', 'valk'], color: '#f0a66a', glyph: 'V' },
   Fireball: { cost: 4, aliases: ['fireball', 'fire ball'], color: '#ffb455', glyph: 'F' },
   Knight: { cost: 3, aliases: ['knight', 'night'], color: '#b2c5d7', glyph: 'K' },
-  Archers: { cost: 3, aliases: ['archers', 'archer'], color: '#dca9df', glyph: 'A' }
+  Archers: { cost: 3, aliases: ['archers', 'archer'], color: '#dca9df', glyph: 'A' },
+  'Mini P.E.K.K.A.': { cost: 4, aliases: ['mini pekka', 'mini p\\.?e\\.?k\\.?k\\.?a'], color: '#729ed9', glyph: 'P' },
+  Minions: { cost: 3, aliases: ['minions', 'minion'], color: '#658bd8', glyph: 'M' },
+  Arrows: { cost: 3, aliases: ['arrows', 'arrow'], color: '#d1b58b', glyph: 'AR' },
+  Giant: { cost: 5, aliases: ['giant'], color: '#e8a060', glyph: 'G' },
+  Musketeer: { cost: 4, aliases: ['musketeer'], color: '#b88bd9', glyph: 'MU' }
 };
+
 const LOCATIONS = { 'left bridge': [100, 235], 'right bridge': [340, 235], middle: [220, 295], left: [100, 295], right: [340, 295], back: [220, 365] };
 
 // Demo parser only. The offline natural-language engine belongs to M1.
@@ -32,7 +39,7 @@ if (typeof module !== 'undefined') module.exports = { parseDemoCommand, validate
 
 if (typeof document !== 'undefined') {
   const $ = selector => document.querySelector(selector);
-  const state = { elixir: 10, hand: Object.keys(CARD_CATALOG), actions: [], queue: [], count: 0, socket: null, listening: false, running: false, generation: 0 };
+  const state = { elixir: 10, hand: ["Valkyrie","Fireball","Knight","Archers"], actions: [], queue: [], count: 0, socket: null, listening: false, running: false, generation: 0 };
   let toastTimer;
   const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
   let decorativeMotion = true;
@@ -151,6 +158,22 @@ if (typeof document !== 'undefined') {
   }
   async function submitCommands(input) {
     const commands = validateCommands(input);
+    if (state.socket?.readyState === 1) {
+    if (state.running) return;
+
+    state.running = true;
+
+    state.socket.send(JSON.stringify({
+        type: 'commands',
+        commands: commands,
+        state: {
+            elixir: state.elixir,
+            hand: [...state.hand]
+        }
+    }));
+
+    return;
+}
     if (state.running) throw new Error('Wait for the current command queue to finish.');
     const generation = state.generation; state.running = true;
     state.queue = commands.map(command => ({ ...command, status: 'queued' })); renderQueue();
@@ -180,8 +203,20 @@ if (typeof document !== 'undefined') {
     state.elixir = data.elixir; state.hand = [...data.hand]; $('#hand-source').textContent = 'Latest M2 vision snapshot'; renderHand();
   }
   function ingestAction(data) {
+    if (Number.isFinite(data.latency_ms)) document.getElementById('latency').textContent = data.latency_ms.toFixed(3) + ' ms';
+
     if (!data || typeof data.card !== 'string' || !['success', 'failed', 'error'].includes(data.status)) throw new Error('Invalid action_result message.');
-    if (data.status === 'success') state.count++;
+    if (data.status === 'success') {
+    state.count++;
+
+    if (CARD_CATALOG[data.card] && LOCATIONS[data.location]) {
+        addDeployment({
+            card: data.card,
+            location: data.location,
+            action: 'deploy'
+        });
+    }
+}
     state.actions.unshift({ card: data.card, location: typeof data.location === 'string' ? data.location : 'unspecified location', status: data.status, message: typeof data.message === 'string' ? data.message : 'M3 reported this result', latency_ms: Number.isFinite(data.latency_ms) ? data.latency_ms : null, timestamp: new Date().toISOString(), source: 'backend' }); renderActivity();
   }
   function setListening(listening) {
@@ -213,7 +248,7 @@ if (typeof document !== 'undefined') {
   document.querySelectorAll('[data-command]').forEach(button => button.addEventListener('click', () => { $('#command').value = button.dataset.command; $('#command').dispatchEvent(new Event('input')); $('#command').focus(); }));
   $('#run-demo').onclick = () => { $('#command').value = 'Drop Valkyrie in the middle, then Fireball the right bridge.'; $('#command').dispatchEvent(new Event('input')); $('#command-form').requestSubmit(); };
   $('#refill').onclick = () => { state.elixir = 10; $('#hand-source').textContent = 'Demo hand · manual refill'; renderHand(); notify('Simulator elixir refilled.'); };
-  $('#reset').onclick = () => { state.generation++; state.running = false; state.elixir = 10; state.hand = Object.keys(CARD_CATALOG); state.count = 0; state.queue = []; state.actions = []; $('#deployments').replaceChildren(); $('#latency').innerHTML = '— <em>ms</em>'; $('#command').value = ''; $('#command').dispatchEvent(new Event('input')); $('#hand-source').textContent = 'Demo hand · manual refill'; renderHand(); renderQueue(); renderActivity(); notify('Simulator session reset.'); };
+  $('#reset').onclick = () => { state.generation++; state.running = false; state.elixir = 10; state.hand = ["Valkyrie","Fireball","Knight","Archers"]; state.count = 0; state.queue = []; state.actions = []; $('#deployments').replaceChildren(); $('#latency').innerHTML = '— <em>ms</em>'; $('#command').value = ''; $('#command').dispatchEvent(new Event('input')); $('#hand-source').textContent = 'Demo hand · manual refill'; renderHand(); renderQueue(); renderActivity(); notify('Simulator session reset.'); };
   $('#mic-button').onclick = () => {
     if (state.socket?.readyState !== 1) { openDialog('#settings-dialog', 'settings'); $('#connection-message').textContent = 'Connect the M1 bridge before requesting microphone capture.'; return; }
     state.socket.send(JSON.stringify({ type: state.listening ? 'stop_listening' : 'start_listening' })); setListening(!state.listening);

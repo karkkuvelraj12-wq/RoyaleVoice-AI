@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.pyc
+node_modules/
+models/
+.env
+*.tmp
+voice_command.json
+last_result.json

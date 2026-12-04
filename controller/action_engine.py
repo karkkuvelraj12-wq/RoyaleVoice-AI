@@ -6,7 +6,17 @@ import math
 from .arena_mapping import coordinates
 
 # Limited demo deck. Extend with team-verified costs for your selected deck.
-COSTS = {"Valkyrie": 4, "Fireball": 4, "Knight": 3, "Archers": 3}
+COSTS = {
+    "Valkyrie": 4,
+    "Fireball": 4,
+    "Knight": 3,
+    "Archers": 3,
+    "Mini P.E.K.K.A.": 4,
+    "Minions": 3,
+    "Arrows": 3,
+    "Giant": 5,
+    "Musketeer": 4
+}
 
 
 class Simulator:
