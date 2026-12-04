@@ -1,1 +1,9 @@
-# Local M3 simulator uses only the Python standard library.
+opencv-python
+numpy
+pillow
+mss
+websockets
+faster-whisper
+sounddevice
+rapidfuzz
+vosk

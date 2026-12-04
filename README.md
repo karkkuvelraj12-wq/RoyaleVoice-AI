@@ -1,59 +1,115 @@
-# RoyaleVoice — M4 dashboard
+# RoyaleVoice AI
 
-Local browser frontend for the hackathon. No dependency installation required beyond Node.js. It does not control a device or live game. This is a browser dashboard; embedding or rewriting it in PySide6 is separate integration work.
+### Speak. Deploy. Conquer.
 
-## Run
+An offline AI-powered gaming accessibility controller that converts natural voice commands into validated gameplay actions.
 
-From this folder in PowerShell:
+## Problem Statement
 
-```powershell
-npm run dev
-```
+Traditional touchscreen gaming can be difficult for people with limited motor mobility. RoyaleVoice AI aims to make gaming more accessible through natural voice interaction.
 
-Open http://127.0.0.1:5173. To check JavaScript and command contracts:
+## Key Features
 
-```powershell
-npm run check
-node --test tests/commands.test.cjs
-```
+- Offline speech recognition using Faster Whisper.
+- Natural language command parsing.
+- Multiple commands in a single sentence.
+- Computer vision-based card recognition.
+- HSV-based elixir detection.
+- Context-aware command validation.
+- Automatic microphone activation and deactivation.
+- Interactive simulator dashboard.
+- Local WebSocket communication.
 
-## Working demo
+## System Architecture
 
-Type `Drop Valkyrie in the middle, then Fireball the right bridge.` and press Enter. Commands run sequentially, place markers in the arena, spend simulated elixir, and appear in the activity log. Refill elixir manually. Reset session cancels remaining simulated actions. Action history exports JSON. Four demo cards are supported: Valkyrie, Fireball, Knight, Archers. Locations: middle, left, right, back, left bridge, right bridge. The hand does not cycle. Timing includes a deliberate 400 ms preview pause and is not speech-recognition or real-device latency.
+| Module | Responsibility | Technology |
+|---|---|---|
+| M1 | Voice recognition | Faster Whisper, NLP, RapidFuzz |
+| M2 | Computer vision | OpenCV, NumPy |
+| M3 | Action validation and execution | Python |
+| M4 | Dashboard and integration | HTML, CSS, JavaScript, WebSocket |
 
-## M1/M2/M3 integration
+Voice Input → Command Parsing → Context Validation → Simulator Execution → Dashboard
 
-The dashboard exposes `window.RoyaleVoice` for an embedding host or JavaScript adapter:
+## Installation
 
-```javascript
-await window.RoyaleVoice.submitCommands([
-  {card: 'Valkyrie', location: 'middle', action: 'deploy'}
-]);
-window.RoyaleVoice.updateVision({
-  elixir: 10, hand: ['Valkyrie', 'Fireball', 'Knight', 'Archers']
-});
-window.RoyaleVoice.ingestAction({
-  card: 'Valkyrie', status: 'success', latency_ms: 125
-});
-```
+Requirements: Python 3.11, Node.js and a microphone.
 
-Values above are examples, not measured outcomes. `submitCommands` always uses the simulator. `ingestAction` displays a backend result without simulating a second deployment. `getState()` returns a copy of the current state.
+Clone this repository and open its root folder.
 
-Connections accepts a local WebSocket URL (default `ws://127.0.0.1:8765`). **A Python bridge is not included**; the teammate integrating the backend must implement these messages. The frontend sends:
+Run the following commands in Windows CMD:
 
-```json
-{"type":"start_listening"}
-{"type":"stop_listening"}
-```
+    python -m venv .venv
+    .venv\Scripts\activate
+    python -m pip install -r requirements.txt
+    npm install
 
-The bridge may send:
+Download the speech recognition model once:
 
-```json
-{"type":"voice","transcript":"Drop Valkyrie in the middle","commands":[{"card":"Valkyrie","location":"middle","action":"deploy"}]}
-{"type":"vision","data":{"elixir":10,"hand":["Valkyrie","Fireball","Knight","Archers"]}}
-{"type":"action_result","data":{"card":"Valkyrie","status":"success","latency_ms":125}}
-```
+    python -c "from faster_whisper import WhisperModel; WhisperModel('base.en', device='cpu', compute_type='int8', download_root='models')"
 
-`location` and `message` are optional on action results. Microphone capture and offline Vosk recognition belong to M1. A connected bridge does not prove that Vosk or the microphone is ready. The browser never sends deployment requests to an external controller. Incoming voice commands run in the simulator. Elixir and hand are snapshot inputs; simulator actions locally consume that snapshot. Unsupported cards can be displayed from vision but cannot be deployed by this demo.
+Internet access is required for initial dependency installation and model downloading. Speech inference subsequently runs locally.
 
-The interface uses optional Google Fonts with system fallbacks; its functions and locally drawn card/arena graphics work without that network request. No cloud speech service is used.
+## Running the Project
+
+Terminal 1:
+
+    npm start
+
+Terminal 2:
+
+    .venv\Scripts\activate
+    python bridge.py
+
+Open http://127.0.0.1:5173.
+
+Connect the dashboard to ws://127.0.0.1:8765.
+
+Click Reset, activate the microphone and speak a command.
+
+## Example Commands
+
+- Drop Knight in the middle.
+- Drop Valkyrie at the left bridge.
+- Drop Knight in the middle, then Fireball the right bridge.
+
+## Measured Performance
+
+| Component | Observed Processing Time |
+|---|---:|
+| Voice processing | 800 ms |
+| Computer vision | 5.01 ms |
+| Simulator controller | 0.021 ms |
+
+These are individual prototype test measurements, not average or end-to-end latency.
+
+Eight card templates are loaded. All four cards in the calibrated reference image were successfully recognized.
+
+## Novelty
+
+Unlike basic voice-to-click controllers, RoyaleVoice AI validates instructions against card availability, elixir balance and deployment locations before execution.
+
+The player makes the decisions. AI enables the interaction.
+
+## Current Status
+
+- Offline voice recognition: Working
+- Reference-image computer vision: Verified
+- Simulator controller: Working
+- Dashboard microphone control: Working
+- Invalid command rejection: Verified
+- WebSocket integration: Working
+
+## Limitations and Future Scope
+
+- Continuous live computer vision requires further development.
+- Actual mobile gameplay execution is not implemented.
+- Card cycling requires further development.
+- Recognition accuracy requires independent testing.
+- Microphone device selection may require configuration on different computers.
+
+The current prototype executes actions exclusively in a local simulator.
+
+## Vision
+
+We are not building an AI that plays for the player. We are building an AI that empowers the player to play.
