@@ -1,0 +1,7 @@
+{
+  "commands": [
+    {"card": "Valkyrie", "location": "middle", "action": "deploy"},
+    {"card": "Fireball", "location": "right bridge", "action": "deploy"}
+  ],
+  "state": {"elixir": 10, "hand": ["Valkyrie", "Fireball", "Knight", "Archers"]}
+}
