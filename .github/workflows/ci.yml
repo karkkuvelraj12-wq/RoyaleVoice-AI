@@ -14,9 +14,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Install dependencies
+      - name: Install system libraries for audio, OpenCV, and offline TTS
         run: |
-          python -m pip install --upgrade pip
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libportaudio2 libgl1 libglib2.0-0 espeak-ng
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip setuptools
           pip install -r requirements-dev.txt
       - name: Lint with ruff
         run: ruff check .

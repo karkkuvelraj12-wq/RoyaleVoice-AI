@@ -7,7 +7,13 @@ from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
-import sounddevice as sd
+
+try:
+    import sounddevice as _sd
+except OSError:  # pragma: no cover - headless system without PortAudio
+    _sd = None
+
+sd: Any = _sd
 
 
 @dataclass(frozen=True)

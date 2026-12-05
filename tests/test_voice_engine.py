@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
@@ -137,7 +138,7 @@ def test_microphone_discovery_and_failure_handling() -> None:
         patch("voice.audio_utils.sd.query_devices", return_value=fake_devices),
         patch("voice.audio_utils.sd.query_hostapis", return_value=fake_apis),
         patch("voice.audio_utils.sd.check_input_settings", side_effect=fake_check),
-        patch("voice.audio_utils.sd.default.device", (1, 0)),
+        patch("voice.audio_utils.sd.default", SimpleNamespace(device=(1, 0))),
     ):
         mics = list_compatible_microphones()
         assert len(mics) == 1
@@ -227,7 +228,7 @@ def test_voice_engine_listening_loop_and_config_update() -> None:
         patch("voice.audio_utils.sd.query_devices", return_value=[fake_mic]),
         patch("voice.audio_utils.sd.query_hostapis", return_value=[{"name": "MME"}]),
         patch("voice.audio_utils.sd.check_input_settings"),
-        patch("voice.audio_utils.sd.default.device", (0, 0)),
+        patch("voice.audio_utils.sd.default", SimpleNamespace(device=(0, 0))),
         patch("voice.engine.sd.InputStream", side_effect=FakeInputStream),
     ):
         mics = engine.get_microphones()

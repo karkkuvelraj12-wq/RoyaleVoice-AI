@@ -13,7 +13,6 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-import sounddevice as sd
 from faster_whisper import WhisperModel
 
 from shared.catalog import CANONICAL_CARDS, CANONICAL_LOCATIONS
@@ -30,6 +29,13 @@ from voice.command_parser import (
     parse_commands_detailed,
 )
 from voice.feedback import SpeechFeedbackEngine
+
+try:
+    import sounddevice as _sd
+except OSError:  # pragma: no cover - headless system without PortAudio
+    _sd = None
+
+sd: Any = _sd
 
 logger = logging.getLogger(__name__)
 
