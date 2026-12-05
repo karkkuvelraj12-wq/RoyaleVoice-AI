@@ -2,8 +2,8 @@
 
 ## Summary
 
-- **Python Test Suite (`pytest`)**: **86 passed, 0 failed** (mocked/unit/integration suite) + **1 passed** (`@pytest.mark.real_hardware` offline Faster-Whisper `base.en` test) = **87/87 passed**.
-- **Core Code Coverage (`pytest-cov`)**: **90% overall** across `shared/`, `controller/`, `vision/`, `voice/`, `bridge.py`, and `main.py` (1,621 statements, 160 missed).
+- **Python Test Suite (`pytest`)**: **88 passed, 0 failed** (mocked/unit/integration suite) + **1 passed** (`@pytest.mark.real_hardware` offline Faster-Whisper `base.en` test) = **89/89 passed**.
+- **Core Code Coverage (`pytest-cov`)**: **90% overall** across `shared/`, `controller/`, `vision/`, `voice/`, `bridge.py`, and `main.py` (1,645 statements, 160 missed).
 - **Frontend & Server Tests (`node --test`)**: **7/7 passed** (`tests/commands.test.cjs` + `tests/server.test.cjs`).
 - **Static Analysis & Linting**: `ruff check .` passed (`0` errors); `mypy shared controller vision voice bridge.py main.py` passed (`0` issues in 27 files); `npm run check` passed.
 
@@ -24,12 +24,12 @@
 | `vision/screen_classifier.py` | 67 | 3 | 96% |
 | `vision/vision_engine.py` | 59 | 11 | 81% |
 | `voice/__init__.py` | 5 | 0 | 100% |
-| `voice/audio_utils.py` | 147 | 7 | 95% |
+| `voice/audio_utils.py` | 168 | 7 | 96% |
 | `voice/command_parser.py` | 146 | 7 | 95% |
-| `voice/engine.py` | 204 | 30 | 85% |
+| `voice/engine.py` | 207 | 30 | 86% |
 | `voice/feedback.py` | 111 | 16 | 86% |
 | `bridge.py` | 317 | 41 | 87% |
-| **Total** | **1621** | **160** | **90%** |
+| **Total** | **1645** | **160** | **90%** |
 
 ## Mocked vs Real Hardware Separation
 

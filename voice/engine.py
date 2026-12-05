@@ -20,6 +20,7 @@ from voice.audio_utils import (
     AdaptiveNoiseTracker,
     MicDeviceInfo,
     SpeechSegmenter,
+    get_sounddevice,
     list_compatible_microphones,
     select_microphone,
 )
@@ -29,13 +30,6 @@ from voice.command_parser import (
     parse_commands_detailed,
 )
 from voice.feedback import SpeechFeedbackEngine
-
-try:
-    import sounddevice as _sd
-except OSError:  # pragma: no cover - headless system without PortAudio
-    _sd = None
-
-sd: Any = _sd
 
 logger = logging.getLogger(__name__)
 
@@ -128,11 +122,13 @@ class OfflineVoiceEngine:
         model_dir: Path = DEFAULT_MODEL_DIR,
         feedback: SpeechFeedbackEngine | None = None,
         model_factory: Callable[..., Any] | None = None,
+        audio_backend: Any | None = None,
     ) -> None:
         self.config = config or VoiceConfig()
         self.model_dir = Path(model_dir)
         self.feedback = feedback or SpeechFeedbackEngine(enabled=self.config.tts_enabled)
         self._model_factory = model_factory or WhisperModel
+        self._audio_backend = audio_backend
 
         self._models_cache: dict[str, Any] = {}
         self._model_lock = threading.Lock()
@@ -206,7 +202,10 @@ class OfflineVoiceEngine:
 
     def get_microphones(self) -> list[dict[str, Any]]:
         """Return compatible input microphones for UI selection."""
-        return [dev.to_dict() for dev in list_compatible_microphones(SAMPLE_RATE)]
+        return [
+            dev.to_dict()
+            for dev in list_compatible_microphones(SAMPLE_RATE, audio_backend=self._audio_backend)
+        ]
 
     def transcribe_audio(self, audio: np.ndarray) -> VoiceTranscription:
         """Run offline Whisper inference, confidence gating, parsing, and deduplication."""
@@ -314,8 +313,16 @@ class OfflineVoiceEngine:
                 return self._active_mic
             raise RuntimeError("Voice engine is already listening")
 
+        backend = self._audio_backend if self._audio_backend is not None else get_sounddevice()
+        if backend is None:
+            raise RuntimeError("Audio input hardware or PortAudio library unavailable")
+
         self.ensure_model_loaded()
-        mic = select_microphone(self.config.device, sample_rate=SAMPLE_RATE)
+        mic = select_microphone(
+            self.config.device,
+            sample_rate=SAMPLE_RATE,
+            audio_backend=backend,
+        )
         self._active_mic = mic
         self.last_error = None
         self._stop_event.clear()
@@ -339,7 +346,7 @@ class OfflineVoiceEngine:
                     pass
 
             try:
-                with sd.InputStream(
+                with backend.InputStream(
                     device=mic.index,
                     samplerate=SAMPLE_RATE,
                     blocksize=BLOCK_SIZE,

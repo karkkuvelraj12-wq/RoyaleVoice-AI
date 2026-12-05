@@ -2,18 +2,49 @@
 
 from __future__ import annotations
 
+import importlib
+import logging
 from collections import deque
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Protocol
 
 import numpy as np
 
-try:
-    import sounddevice as _sd
-except OSError:  # pragma: no cover - headless system without PortAudio
-    _sd = None
+logger = logging.getLogger(__name__)
 
-sd: Any = _sd
+
+class AudioInputBackend(Protocol):
+    """Protocol for audio capture backends (e.g., sounddevice or mocked test stub)."""
+
+    default: Any
+
+    def query_devices(self) -> Any:
+        """Return available audio devices."""
+
+    def query_hostapis(self) -> Any:
+        """Return available host audio APIs."""
+
+    def check_input_settings(
+        self,
+        *,
+        device: int,
+        samplerate: int,
+        channels: int,
+        dtype: str,
+    ) -> None:
+        """Validate input device settings."""
+
+    def InputStream(self, **kwargs: Any) -> Any:  # noqa: N802 - matches sounddevice API
+        """Create a streaming audio input context manager."""
+
+
+def get_sounddevice() -> Any | None:
+    """Lazily import sounddevice only when audio hardware access is requested."""
+    try:
+        return importlib.import_module("sounddevice")
+    except Exception as exc:
+        logger.warning("Audio backend unavailable (%s); microphone disabled", exc)
+        return None
 
 
 @dataclass(frozen=True)
@@ -49,10 +80,18 @@ def compute_rms(block: np.ndarray) -> float:
     return float(np.sqrt(np.mean(arr * arr)))
 
 
-def check_device_compatibility(device_index: int, sample_rate: int = 16000) -> bool:
+def check_device_compatibility(
+    device_index: int,
+    sample_rate: int = 16000,
+    *,
+    audio_backend: Any | None = None,
+) -> bool:
     """Check whether an input device supports mono float32 capture at sample_rate."""
+    backend = audio_backend if audio_backend is not None else get_sounddevice()
+    if backend is None:
+        return False
     try:
-        sd.check_input_settings(
+        backend.check_input_settings(
             device=device_index,
             samplerate=sample_rate,
             channels=1,
@@ -63,12 +102,20 @@ def check_device_compatibility(device_index: int, sample_rate: int = 16000) -> b
         return False
 
 
-def list_compatible_microphones(sample_rate: int = 16000) -> list[MicDeviceInfo]:
+def list_compatible_microphones(
+    sample_rate: int = 16000,
+    *,
+    audio_backend: Any | None = None,
+) -> list[MicDeviceInfo]:
     """Discover all input microphones and verify 16 kHz mono compatibility."""
+    backend = audio_backend if audio_backend is not None else get_sounddevice()
+    if backend is None:
+        return []
     try:
-        devices = sd.query_devices()
-        hostapis = sd.query_hostapis()
-        default_in = sd.default.device[0] if isinstance(sd.default.device, (list, tuple)) else sd.default.device
+        devices = backend.query_devices()
+        hostapis = backend.query_hostapis()
+        default_dev = backend.default.device
+        default_in = default_dev[0] if isinstance(default_dev, (list, tuple)) else default_dev
     except Exception:
         return []
 
@@ -77,7 +124,11 @@ def list_compatible_microphones(sample_rate: int = 16000) -> list[MicDeviceInfo]
         max_ch = int(dev.get("max_input_channels", 0))
         if max_ch < 1:
             continue
-        is_compat = check_device_compatibility(idx, sample_rate=sample_rate)
+        is_compat = check_device_compatibility(
+            idx,
+            sample_rate=sample_rate,
+            audio_backend=backend,
+        )
         if not is_compat:
             continue
         api_idx = int(dev.get("hostapi", 0))
@@ -105,9 +156,14 @@ def list_compatible_microphones(sample_rate: int = 16000) -> list[MicDeviceInfo]
 def select_microphone(
     preferred: int | str | None = None,
     sample_rate: int = 16000,
+    *,
+    audio_backend: Any | None = None,
 ) -> MicDeviceInfo:
     """Select preferred compatible microphone or fall back to default compatible input."""
-    devices = list_compatible_microphones(sample_rate=sample_rate)
+    devices = list_compatible_microphones(
+        sample_rate=sample_rate,
+        audio_backend=audio_backend,
+    )
     if not devices:
         raise RuntimeError("No compatible 16 kHz mono input microphone detected")
 
@@ -153,7 +209,6 @@ class AdaptiveNoiseTracker:
         if not blocks:
             return self.threshold
         levels = [compute_rms(b) for b in blocks]
-        # Use 60th percentile to stay resilient against occasional micro-pops
         self.noise_floor = float(np.percentile(levels, 60))
         self._calibrated = True
         self._recompute_threshold()

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
 import time
 from dataclasses import dataclass
 from types import SimpleNamespace
@@ -13,6 +15,8 @@ import pytest
 from voice.audio_utils import (
     AdaptiveNoiseTracker,
     SpeechSegmenter,
+    check_device_compatibility,
+    get_sounddevice,
     list_compatible_microphones,
     prepare_audio,
     select_microphone,
@@ -36,6 +40,77 @@ class FakeWhisperModel:
     def transcribe(self, audio, **kwargs):
         self.calls += 1
         return iter(self.segments), {"language": "en"}
+
+
+class FakeAudioBackend:
+    """Dependency-injected audio backend for hardware-independent voice tests."""
+
+    def __init__(
+        self,
+        devices: list[dict],
+        hostapis: list[dict] | None = None,
+        default_device: tuple[int, int] = (0, 0),
+        failing_check_indices: set[int] | None = None,
+        query_error: Exception | None = None,
+    ) -> None:
+        self._devices = devices
+        self._hostapis = hostapis if hostapis is not None else [{"name": "MME"}]
+        self.default = SimpleNamespace(device=default_device)
+        self._failing = failing_check_indices or set()
+        self._query_error = query_error
+
+    def query_devices(self):
+        if self._query_error is not None:
+            raise self._query_error
+        return self._devices
+
+    def query_hostapis(self):
+        return self._hostapis
+
+    def check_input_settings(self, *, device: int, samplerate: int, channels: int, dtype: str) -> None:
+        if device in self._failing:
+            raise RuntimeError("Unsupported audio format")
+
+
+def test_importing_voice_and_bridge_does_not_initialize_sounddevice() -> None:
+    """Regression test: importing voice/bridge must not import sounddevice or PortAudio."""
+    code = (
+        "import sys; "
+        "import voice, voice.audio_utils, voice.engine, voice.command_parser, bridge; "
+        "assert 'sounddevice' not in sys.modules, 'sounddevice eagerly imported!'"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr or proc.stdout
+
+
+def test_portaudio_init_failure_handled_gracefully() -> None:
+    """Regression test: PortAudioError on headless Linux degrades cleanly without crashing."""
+
+    class PortAudioError(Exception):
+        pass
+
+    with patch(
+        "voice.audio_utils.importlib.import_module",
+        side_effect=PortAudioError("PulseAudio_Initialize: Can't connect to server."),
+    ):
+        assert get_sounddevice() is None
+        assert check_device_compatibility(0) is False
+        assert list_compatible_microphones() == []
+        with pytest.raises(RuntimeError, match="No compatible 16 kHz mono input microphone"):
+            select_microphone()
+
+        engine = OfflineVoiceEngine(
+            config=VoiceConfig(tts_enabled=False),
+            model_factory=lambda *a, **kw: FakeWhisperModel([]),
+        )
+        assert engine.get_microphones() == []
+        with pytest.raises(RuntimeError, match="Audio input hardware or PortAudio library unavailable"):
+            engine.start_listening(on_transcription=lambda _: None)
 
 
 def test_model_loaded_once_and_reused_across_sessions() -> None:
@@ -64,7 +139,6 @@ def test_confidence_checks_and_no_speech_rejection() -> None:
     assert 0.80 <= conf <= 0.85
     assert no_sp == 0.05
 
-    # Low confidence rejected fail-closed
     low_conf_engine = OfflineVoiceEngine(
         config=VoiceConfig(min_confidence=0.60, tts_enabled=False),
         model_factory=lambda *a, **kw: FakeWhisperModel([FakeSegment("Knight middle", -1.2, 0.1)]),
@@ -73,7 +147,6 @@ def test_confidence_checks_and_no_speech_rejection() -> None:
     assert res_low.commands == []
     assert "Low recognition confidence" in (res_low.rejected_reason or "")
 
-    # High no_speech_prob rejected
     noise_engine = OfflineVoiceEngine(
         config=VoiceConfig(tts_enabled=False),
         model_factory=lambda *a, **kw: FakeWhisperModel([FakeSegment("Knight middle", -0.1, 0.85)]),
@@ -104,11 +177,9 @@ def test_adaptive_noise_calibration_and_segmentation() -> None:
     assert thresh >= 0.018
 
     segmenter = SpeechSegmenter(noise_tracker=tracker, onset_blocks=2, silence_blocks=3, min_blocks=3)
-    # 2 quiet blocks -> no utterance
     assert segmenter.push_block(quiet[0]) is None
     assert segmenter.push_block(quiet[0]) is None
 
-    # 4 loud speech blocks followed by 3 silent hangover blocks -> emits audio
     loud = np.sin(np.linspace(0, 20 * np.pi, 1600)).astype(np.float32) * 0.4
     for _ in range(4):
         assert segmenter.push_block(loud) is None
@@ -118,40 +189,31 @@ def test_adaptive_noise_calibration_and_segmentation() -> None:
     assert utterance is not None
     assert float(np.max(np.abs(utterance))) == pytest.approx(0.9, abs=0.05)
 
-    # Silent audio returns None in prepare_audio
     assert prepare_audio([np.zeros(1600, dtype=np.float32)]) is None
 
 
 def test_microphone_discovery_and_failure_handling() -> None:
-    fake_devices = [
-        {"name": "Speakers", "max_input_channels": 0, "hostapi": 0, "default_samplerate": 48000},
-        {"name": "USB Mic", "max_input_channels": 1, "hostapi": 0, "default_samplerate": 16000},
-        {"name": "Broken Mic", "max_input_channels": 2, "hostapi": 0, "default_samplerate": 44100},
-    ]
-    fake_apis = [{"name": "MME"}]
+    backend = FakeAudioBackend(
+        devices=[
+            {"name": "Speakers", "max_input_channels": 0, "hostapi": 0, "default_samplerate": 48000},
+            {"name": "USB Mic", "max_input_channels": 1, "hostapi": 0, "default_samplerate": 16000},
+            {"name": "Broken Mic", "max_input_channels": 2, "hostapi": 0, "default_samplerate": 44100},
+        ],
+        default_device=(1, 0),
+        failing_check_indices={2},
+    )
+    mics = list_compatible_microphones(audio_backend=backend)
+    assert len(mics) == 1
+    assert mics[0].name == "USB Mic"
+    assert select_microphone(audio_backend=backend).index == 1
+    assert select_microphone("usb", audio_backend=backend).index == 1
+    with pytest.raises(ValueError):
+        select_microphone(99, audio_backend=backend)
 
-    def fake_check(device, samplerate, channels, dtype):
-        if device == 2:
-            raise RuntimeError("Unsupported format")
-
-    with (
-        patch("voice.audio_utils.sd.query_devices", return_value=fake_devices),
-        patch("voice.audio_utils.sd.query_hostapis", return_value=fake_apis),
-        patch("voice.audio_utils.sd.check_input_settings", side_effect=fake_check),
-        patch("voice.audio_utils.sd.default", SimpleNamespace(device=(1, 0))),
-    ):
-        mics = list_compatible_microphones()
-        assert len(mics) == 1
-        assert mics[0].name == "USB Mic"
-        assert select_microphone().index == 1
-        assert select_microphone("usb").index == 1
-        with pytest.raises(ValueError):
-            select_microphone(99)
-
-    with patch("voice.audio_utils.sd.query_devices", side_effect=RuntimeError("No audio driver")):
-        assert list_compatible_microphones() == []
-        with pytest.raises(RuntimeError, match="No compatible"):
-            select_microphone()
+    broken_backend = FakeAudioBackend(devices=[], query_error=RuntimeError("No audio driver"))
+    assert list_compatible_microphones(audio_backend=broken_backend) == []
+    with pytest.raises(RuntimeError, match="No compatible"):
+        select_microphone(audio_backend=broken_backend)
 
 
 def test_tts_feedback_echo_guard_window() -> None:
@@ -166,7 +228,6 @@ def test_tts_feedback_echo_guard_window() -> None:
     try:
         assert fb.is_mic_muted() is False
         assert fb.speak_result(True, "Knight middle") is True
-        # Immediately muted so mic ignores TTS playback
         assert fb.is_mic_muted() is True
         time.sleep(0.32)
         assert fb.is_mic_muted() is False
@@ -202,7 +263,6 @@ def test_voice_engine_listening_loop_and_config_update() -> None:
             self.callback = callback
 
         def __enter__(self):
-            # Feed 10 quiet blocks for calibration, then 4 loud blocks + 10 quiet blocks
             quiet = np.full((1600, 1), 0.002, dtype=np.float32)
             loud = np.sin(np.linspace(0, 20 * np.pi, 1600)).astype(np.float32).reshape(-1, 1) * 0.5
             for _ in range(10):
@@ -216,30 +276,31 @@ def test_voice_engine_listening_loop_and_config_update() -> None:
         def __exit__(self, *args):
             return False
 
-    fake_mic = {"name": "Mock Mic", "max_input_channels": 1, "hostapi": 0, "default_samplerate": 16000}
+    class StreamingFakeBackend(FakeAudioBackend):
+        def InputStream(self, **kwargs):  # noqa: N802
+            return FakeInputStream(**kwargs)
+
+    backend = StreamingFakeBackend(
+        devices=[{"name": "Mock Mic", "max_input_channels": 1, "hostapi": 0, "default_samplerate": 16000}],
+        default_device=(0, 0),
+    )
     results = []
     statuses = []
 
     engine = OfflineVoiceEngine(
         config=VoiceConfig(model_name="base.en", tts_enabled=False),
         model_factory=lambda *a, **kw: FakeWhisperModel([FakeSegment("Drop Knight in the middle", -0.1, 0.02)]),
+        audio_backend=backend,
     )
-    with (
-        patch("voice.audio_utils.sd.query_devices", return_value=[fake_mic]),
-        patch("voice.audio_utils.sd.query_hostapis", return_value=[{"name": "MME"}]),
-        patch("voice.audio_utils.sd.check_input_settings"),
-        patch("voice.audio_utils.sd.default", SimpleNamespace(device=(0, 0))),
-        patch("voice.engine.sd.InputStream", side_effect=FakeInputStream),
-    ):
-        mics = engine.get_microphones()
-        assert len(mics) == 1
-        engine.update_config(model_name="small.en", min_confidence=0.5, tts_enabled=False, cooldown_seconds=1.0)
-        mic = engine.start_listening(on_transcription=results.append, on_status=statuses.append)
-        assert mic.index == 0
-        deadline = time.monotonic() + 2.0
-        while not results and time.monotonic() < deadline:
-            time.sleep(0.05)
-        engine.close()
+    mics = engine.get_microphones()
+    assert len(mics) == 1
+    engine.update_config(model_name="small.en", min_confidence=0.5, tts_enabled=False, cooldown_seconds=1.0)
+    mic = engine.start_listening(on_transcription=results.append, on_status=statuses.append)
+    assert mic.index == 0
+    deadline = time.monotonic() + 2.0
+    while not results and time.monotonic() < deadline:
+        time.sleep(0.05)
+    engine.close()
 
     assert len(results) == 1
     assert results[0].commands == [{"card": "Knight", "location": "middle", "action": "deploy"}]
