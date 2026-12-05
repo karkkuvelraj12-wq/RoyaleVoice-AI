@@ -22,13 +22,22 @@ jobs:
         run: |
           python -m pip install --upgrade pip setuptools
           pip install -r requirements-dev.txt
-      - name: Lint with ruff
-        run: ruff check .
+      - name: Lint and format check with ruff
+        run: |
+          ruff check .
+          ruff format --check .
       - name: Type-check with mypy
-        run: mypy shared controller vision voice bridge.py main.py
-      - name: Run pytest with coverage
-        run: pytest --cov --cov-report=term-missing -m "not real_hardware"
-      - name: Dependency audit
+        run: mypy shared controller vision voice integration bridge.py main.py
+      - name: Check cyclomatic complexity ceiling (no D/E/F blocks)
+        run: |
+          high_cc=$(radon cc -n D -s shared controller vision voice integration bridge.py main.py)
+          echo "$high_cc"
+          test -z "$high_cc"
+      - name: Security static scan with Bandit
+        run: bandit -r shared controller vision voice integration bridge.py main.py -ll -q
+      - name: Run pytest with line and branch coverage
+        run: pytest --cov --cov-branch --cov-report=term-missing -m "not real_hardware"
+      - name: Dependency vulnerability audit
         run: pip-audit
 
   frontend:
@@ -38,7 +47,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - name: Install frontend devDependencies cleanly
+        run: npm ci
+      - name: Lint frontend and server JS with ESLint
+        run: npm run lint
       - name: Check JS syntax
         run: npm run check
-      - name: Run Node tests
+      - name: Run Node, jsdom interaction, and axe-core accessibility tests
         run: npm test
+      - name: Audit npm dependencies
+        run: npm audit --audit-level=moderate

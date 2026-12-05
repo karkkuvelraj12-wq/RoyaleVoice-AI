@@ -67,10 +67,10 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for detailed module contracts and data fl
 
 ## Module Explanations
 
-- **M1 (`voice/`)**: `audio_utils.py` handles 16 kHz mono microphone compatibility discovery, EMA adaptive noise tracking, and onset/hangover segmentation; `command_parser.py` normalizes speech and enforces unambiguous card + location parsing; `engine.py` caches Faster-Whisper weights and gates on segment confidence; `feedback.py` provides offline spoken feedback with microphone mute gating.
+- **M1 (`voice/`)**: `audio_utils.py` lazy-loads `sounddevice`, supports `AudioInputBackend` DI, checks 16 kHz mono mic compatibility, tracks ambient RMS via EMA, and segments utterances cleanly; `command_parser.py` enforces unambiguous card + location parsing; `engine.py` caches Faster-Whisper weights and gates on segment confidence; `feedback.py` provides offline TTS with microphone mute gating.
 - **M2 (`vision/`)**: `screen_classifier.py` blocks deck/menu/match-result/blank frames; `card_detector.py` runs offset-tolerant CLAHE multi-template matching with confidence & margin checks and grayed-out detection; `elixir_detector.py` evaluates all 10 elixir bar segments; `screen_capture.py` provides single-flight locked ADB/MSS capture with bounded frame caching.
-- **M3 (`controller/`)**: `action_engine.py` validates state freshness, battle screen status, card availability, elixir costs, and duplicate cooldowns before dispatching to `Simulator` (default) or `AuthorizedADBBackend` (explicitly opt-in test environment only). `arena_mapping.py` maps 8 canonical locations using normalized calibrated `ArenaBounds`.
-- **M4 (`index.html`, `styles.css`, `app.js`, `server.cjs`)**: Local HTTP server with strict CSP and security headers, WebSocket auto-reconnect, live module health chips, separate M1/M2/M3 latency readouts, microphone/model configuration, and WCAG 2.2 AA accessibility controls.
+- **M3 (`controller/`)**: `action_engine.py` validates state freshness, battle screen status, card availability, elixir costs, and duplicate cooldowns; `backends.py` isolates `Simulator` (default) from `AuthorizedADBBackend` (opt-in test environment only); `arena_mapping.py` maps 8 canonical locations using normalized calibrated `ArenaBounds`.
+- **M4 (`integration/`, `bridge.py`, `frontend/`, `index.html`, `app.js`, `server.cjs`)**: `integration/` separates WebSocket security, versioned protocol validation (`PROTOCOL_VERSION = "2.0"`), and bridge orchestration; `frontend/` modularizes catalog, parsing, WCAG 2.2 AA dialog focus management, SVG rendering, and auto-reconnecting WebSocket client; `server.cjs` serves static assets with hardened CSP.
 
 ## Installation
 
@@ -148,18 +148,22 @@ python main.py --input example.json
 ## Testing
 
 ```bash
-# Python unit & integration tests with coverage
-.venv\Scripts\python.exe -m pytest --cov --cov-report=term-missing -m "not real_hardware"
+# Python unit, integration & property tests with line + branch coverage
+.venv\Scripts\python.exe -m pytest --cov --cov-branch --cov-report=term-missing -m "not real_hardware"
 
 # Real local Faster-Whisper model check (requires downloaded models/)
 .venv\Scripts\python.exe -m pytest -m real_hardware -v
 
-# Linting, type checking, and dependency audit
+# Linting, formatting, type checking, complexity, security, and dependency audit
 .venv\Scripts\python.exe -m ruff check .
-.venv\Scripts\python.exe -m mypy shared controller vision voice bridge.py main.py
+.venv\Scripts\python.exe -m ruff format --check .
+.venv\Scripts\python.exe -m mypy shared controller vision voice integration bridge.py main.py
+.venv\Scripts\python.exe -m radon cc -n D -s shared controller vision voice integration bridge.py main.py
+.venv\Scripts\python.exe -m bandit -r shared controller vision voice integration bridge.py main.py -ll -q
 .venv\Scripts\python.exe -m pip_audit
 
-# Frontend JS syntax & Node tests
+# Frontend ESLint, syntax, jsdom interaction, and axe-core accessibility tests
+npm run lint
 npm run check
 npm test
 ```
@@ -192,12 +196,12 @@ Measured on Windows 11 (Python 3.11.9) via `python scripts/benchmark.py` (see [B
 
 | Metric | Measured Result | Notes |
 |---|---:|---|
-| Cold Faster-Whisper `base.en` load | 2721.85 ms | Loaded once per bridge process |
-| Warm model reuse (between sessions) | 0.0128 ms | Cached in `OfflineVoiceEngine` |
-| Offline Whisper 2s audio inference | 1477.58 ms | CPU `int8` (`base.en`) |
-| M2 image decode (reference PNG) | 94.26 ms | Separated from CV inference |
-| M2 CV inference avg / p95 | 42.38 ms / 46.81 ms | Classifier + 4 cards + 10-seg elixir |
-| M3 controller validation avg / p95 | 0.59 ms / 1.12 ms | 2-command sequence in simulator |
+| Cold Faster-Whisper `base.en` load | 3436.72 ms | Loaded once per bridge process |
+| Warm model reuse (between sessions) | 0.012 ms | Cached in `OfflineVoiceEngine` |
+| Offline Whisper 2s audio inference | 1224.52 ms | CPU `int8` (`base.en`) |
+| M2 image decode (reference PNG) | 98.14 ms | Separated from CV inference |
+| M2 CV inference avg / p95 | 38.62 ms / 41.53 ms | Classifier + 4 cards + 10-seg elixir |
+| M3 controller validation avg / p95 | 0.3687 ms / 0.6043 ms | 2-command sequence in simulator |
 | Peak traced Python memory | 95.73 MB | During full pipeline benchmark |
 
 ## Actual Limitations

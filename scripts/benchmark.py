@@ -57,9 +57,30 @@ def benchmark_vision(engine: VisionEngine) -> dict:
 
     cases = [
         ("battle_reference", ref, True, "battle", ["Giant", "Knight", "Mini P.E.K.K.A.", "Fireball"], 10),
-        ("battle_shifted_4px", shifted, True, "battle", ["Giant", "Knight", "Mini P.E.K.K.A.", "Fireball"], 10),
-        ("battle_grayed_hand", gray_tray, True, "battle", ["Giant", "Knight", "Mini P.E.K.K.A.", "Fireball"], 10),
-        ("battle_brightened", bright_shifted, True, "battle", ["Giant", "Knight", "Mini P.E.K.K.A.", "Fireball"], 10),
+        (
+            "battle_shifted_4px",
+            shifted,
+            True,
+            "battle",
+            ["Giant", "Knight", "Mini P.E.K.K.A.", "Fireball"],
+            10,
+        ),
+        (
+            "battle_grayed_hand",
+            gray_tray,
+            True,
+            "battle",
+            ["Giant", "Knight", "Mini P.E.K.K.A.", "Fireball"],
+            10,
+        ),
+        (
+            "battle_brightened",
+            bright_shifted,
+            True,
+            "battle",
+            ["Giant", "Knight", "Mini P.E.K.K.A.", "Fireball"],
+            10,
+        ),
         ("collection_deck", col, False, "deck", None, None),
         ("blank_corrupted", blank, False, "invalid", None, None),
     ]
@@ -75,14 +96,16 @@ def benchmark_vision(engine: VisionEngine) -> dict:
             ok = ok and st["elixir"] == exp_elixir
         if ok:
             passed_cases += 1
-        eval_results.append({
-            "case": name,
-            "passed": ok,
-            "screen_type": st["screen_type"],
-            "valid": st["valid"],
-            "elixir": st["elixir"],
-            "hand": st["hand"],
-        })
+        eval_results.append(
+            {
+                "case": name,
+                "passed": ok,
+                "screen_type": st["screen_type"],
+                "valid": st["valid"],
+                "elixir": st["elixir"],
+                "hand": st["hand"],
+            }
+        )
 
     return {
         "image_decode_avg_ms": round(sum(cap_times) / len(cap_times), 2),

@@ -118,81 +118,66 @@ class CardDetector:
             canonical = canonicalize_card_name(raw_name) or raw_name
             self.templates.setdefault(canonical, []).append(preprocess_template(image))
 
+    def _extract_slot_crop(self, frame: np.ndarray, slot: int) -> np.ndarray:
+        height, width = frame.shape[:2]
+        r = self.regions[f"card_{slot}"]
+        x = max(0, int(r["x"] * width))
+        y = max(0, int(r["y"] * height))
+        w = max(1, int(r["w"] * width))
+        h = max(1, int(r["h"] * height))
+        return frame[y : min(height, y + h), x : min(width, x + w)]
+
+    def _score_slot_crop(self, slot: int, crop_bgr: np.ndarray) -> CardMatch:
+        if crop_bgr.size == 0 or crop_bgr.shape[0] < 10 or crop_bgr.shape[1] < 10:
+            return CardMatch(slot, "Unknown", 0.0, 0.0, 0.0, False, "Empty slot crop")
+
+        grayed = is_crop_grayed_out(crop_bgr)
+        search_crop = preprocess_search_crop(crop_bgr)
+        if float(search_crop.std()) < 2.0:
+            return CardMatch(slot, "Unknown", 0.0, 0.0, 0.0, grayed, "Blank slot crop")
+
+        matches = sorted(
+            (
+                (
+                    max(
+                        float(cv2.matchTemplate(search_crop, tpl, cv2.TM_CCOEFF_NORMED).max()) for tpl in tpls
+                    ),
+                    name,
+                )
+                for name, tpls in self.templates.items()
+            ),
+            reverse=True,
+        )
+        best_score, best_name = matches[0]
+        second_score = matches[1][0] if len(matches) > 1 else 0.0
+        margin = best_score - second_score
+
+        resolved_name = best_name
+        rejected_reason: str | None = None
+        if best_score < self.threshold:
+            resolved_name = "Unknown"
+            rejected_reason = f"Below confidence threshold ({best_score:.3f} < {self.threshold:.2f})"
+        elif len(matches) > 1 and margin < self.min_margin:
+            resolved_name = "Unknown"
+            rejected_reason = f"Ambiguous margin ({margin:.3f} < {self.min_margin:.2f})"
+
+        return CardMatch(
+            slot=slot,
+            card=resolved_name,
+            confidence=max(0.0, min(1.0, best_score)),
+            second_best_score=max(0.0, min(1.0, second_score)),
+            margin=margin,
+            grayed_out=grayed,
+            rejected_reason=rejected_reason,
+        )
+
     def detect_detailed(self, frame: np.ndarray | None) -> list[CardMatch]:
         """Detect cards across all 4 slots with confidence, margin, and grayed-out status."""
         if frame is None or not isinstance(frame, np.ndarray) or frame.size == 0:
-            return [
-                CardMatch(i, "Unknown", 0.0, 0.0, 0.0, False, "Empty frame")
-                for i in range(1, 5)
-            ]
-
+            return [CardMatch(i, "Unknown", 0.0, 0.0, 0.0, False, "Empty frame") for i in range(1, 5)]
         if not self.templates:
-            return [
-                CardMatch(i, "Unknown", 0.0, 0.0, 0.0, False, "No templates loaded")
-                for i in range(1, 5)
-            ]
-
-        height, width = frame.shape[:2]
-        results: list[CardMatch] = []
-
-        for i in range(1, 5):
-            r = self.regions[f"card_{i}"]
-            x = max(0, int(r["x"] * width))
-            y = max(0, int(r["y"] * height))
-            w = max(1, int(r["w"] * width))
-            h = max(1, int(r["h"] * height))
-
-            crop_bgr = frame[y : min(height, y + h), x : min(width, x + w)]
-            if crop_bgr.size == 0 or crop_bgr.shape[0] < 10 or crop_bgr.shape[1] < 10:
-                results.append(
-                    CardMatch(i, "Unknown", 0.0, 0.0, 0.0, False, "Empty slot crop")
-                )
-                continue
-
-            grayed = is_crop_grayed_out(crop_bgr)
-            search_crop = preprocess_search_crop(crop_bgr)
-
-            if float(search_crop.std()) < 2.0:
-                results.append(
-                    CardMatch(i, "Unknown", 0.0, 0.0, 0.0, grayed, "Blank slot crop")
-                )
-                continue
-
-            matches: list[tuple[float, str]] = []
-            for name, tpls in self.templates.items():
-                best_for_card = max(
-                    float(cv2.matchTemplate(search_crop, tpl, cv2.TM_CCOEFF_NORMED).max())
-                    for tpl in tpls
-                )
-                matches.append((best_for_card, name))
-
-            matches.sort(reverse=True)
-            best_score, best_name = matches[0]
-            second_score = matches[1][0] if len(matches) > 1 else 0.0
-            margin = best_score - second_score
-
-            rejected_reason: str | None = None
-            resolved_name = best_name
-            if best_score < self.threshold:
-                resolved_name = "Unknown"
-                rejected_reason = f"Below confidence threshold ({best_score:.3f} < {self.threshold:.2f})"
-            elif len(matches) > 1 and margin < self.min_margin:
-                resolved_name = "Unknown"
-                rejected_reason = f"Ambiguous margin ({margin:.3f} < {self.min_margin:.2f})"
-
-            results.append(
-                CardMatch(
-                    slot=i,
-                    card=resolved_name,
-                    confidence=max(0.0, min(1.0, best_score)),
-                    second_best_score=max(0.0, min(1.0, second_score)),
-                    margin=margin,
-                    grayed_out=grayed,
-                    rejected_reason=rejected_reason,
-                )
-            )
-
-        return results
+            return [CardMatch(i, "Unknown", 0.0, 0.0, 0.0, False, "No templates loaded") for i in range(1, 5)]
+        return [self._score_slot_crop(i, self._extract_slot_crop(frame, i)) for i in range(1, 5)]
 
     def detect(self, frame: np.ndarray | None) -> list[str]:
         """Return list of 4 recognized card names (or 'Unknown') in slot order."""

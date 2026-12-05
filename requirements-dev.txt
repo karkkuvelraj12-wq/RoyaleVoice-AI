@@ -1,6 +1,9 @@
 -r requirements.txt
+bandit==1.9.4
+hypothesis==6.170.28
 mypy==2.4.1
 pip-audit==2.10.1
 pytest==9.2.0
 pytest-cov==7.1.0
+radon==6.0.1
 ruff==0.17.6

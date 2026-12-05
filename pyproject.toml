@@ -6,17 +6,10 @@ markers = [
 ]
 
 [tool.coverage.run]
-source = ["shared", "controller", "vision", "voice", "bridge", "main"]
+source = ["shared", "controller", "vision", "voice", "integration", "bridge", "main"]
 omit = [
-    "vision/add_templates.py",
-    "vision/crop_collection.py",
-    "vision/live_test.py",
     "vision/region_selector.py",
     "vision/save_templates.py",
-    "voice/audio_test.py",
-    "voice/recognizer.py",
-    "voice/whisper_recognizer.py",
-    "voice/handsfree.py",
 ]
 
 [tool.coverage.report]

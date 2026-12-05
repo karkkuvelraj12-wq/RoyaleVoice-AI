@@ -54,7 +54,9 @@ def test_used_card_unavailable_and_unknown_card_rejected() -> None:
     res = engine.execute([cmd, cmd], state, now_monotonic=100.1)
     assert [r["status"] for r in res] == ["success", "failed"]
 
-    bad_card = engine.execute({"card": "Mega Knight", "location": "middle", "action": "deploy"}, state, now_monotonic=100.1)
+    bad_card = engine.execute(
+        {"card": "Mega Knight", "location": "middle", "action": "deploy"}, state, now_monotonic=100.1
+    )
     assert bad_card[0]["status"] == "failed"
 
 
@@ -142,7 +144,10 @@ def test_emergency_stop_and_backend_failure() -> None:
             raise RuntimeError("Backend crashed")
 
     broken = ActionEngine(BrokenBackend()).execute(
-        [{"card": "Knight", "location": "middle", "action": "deploy"}, {"card": "Archers", "location": "left", "action": "deploy"}],
+        [
+            {"card": "Knight", "location": "middle", "action": "deploy"},
+            {"card": "Archers", "location": "left", "action": "deploy"},
+        ],
         _base_state(),
         now_monotonic=100.1,
     )
@@ -155,8 +160,8 @@ def test_authorized_adb_backend_gating_and_no_silent_fallback() -> None:
 
     with (
         patch.dict(os.environ, {"ROYALE_ALLOW_ADB_EXECUTION": "1"}),
-        patch("controller.action_engine.shutil.which", return_value="adb"),
-        patch("controller.action_engine.subprocess.run", return_value=MagicMock(returncode=0)) as run_mock,
+        patch("controller.backends.shutil.which", return_value="adb"),
+        patch("controller.backends.subprocess.run", return_value=MagicMock(returncode=0)) as run_mock,
     ):
         adb = AuthorizedADBBackend(authorized=True)
         engine = ActionEngine(backend=adb)
@@ -172,8 +177,11 @@ def test_authorized_adb_backend_gating_and_no_silent_fallback() -> None:
     # If ADB fails during deploy, it MUST fail visibly and never substitute simulator
     with (
         patch.dict(os.environ, {"ROYALE_ALLOW_ADB_EXECUTION": "1"}),
-        patch("controller.action_engine.shutil.which", return_value="adb"),
-        patch("controller.action_engine.subprocess.run", return_value=MagicMock(returncode=1, stderr=b"device offline")),
+        patch("controller.backends.shutil.which", return_value="adb"),
+        patch(
+            "controller.backends.subprocess.run",
+            return_value=MagicMock(returncode=1, stderr=b"device offline"),
+        ),
     ):
         adb = AuthorizedADBBackend(authorized=True)
         engine = ActionEngine(backend=adb)
@@ -192,7 +200,9 @@ def test_arena_bounds_json_and_simulator_reset(tmp_path) -> None:
     bounds = ArenaBounds.from_json(bounds_file)
     assert bounds.x_min == 0.1
     engine = ActionEngine(arena_bounds=bounds)
-    engine.execute({"card": "Knight", "location": "middle", "action": "deploy"}, _base_state(), now_monotonic=100.1)
+    engine.execute(
+        {"card": "Knight", "location": "middle", "action": "deploy"}, _base_state(), now_monotonic=100.1
+    )
     assert len(engine.backend.deployments) == 1
     engine.backend.reset()
     assert engine.backend.deployments == []

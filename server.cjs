@@ -11,6 +11,11 @@ const STATIC_FILES = {
   '/index.html': { file: 'index.html', type: 'text/html; charset=utf-8' },
   '/styles.css': { file: 'styles.css', type: 'text/css; charset=utf-8' },
   '/app.js': { file: 'app.js', type: 'text/javascript; charset=utf-8' },
+  '/frontend/catalog.js': { file: 'frontend/catalog.js', type: 'text/javascript; charset=utf-8' },
+  '/frontend/parser.js': { file: 'frontend/parser.js', type: 'text/javascript; charset=utf-8' },
+  '/frontend/a11y.js': { file: 'frontend/a11y.js', type: 'text/javascript; charset=utf-8' },
+  '/frontend/render.js': { file: 'frontend/render.js', type: 'text/javascript; charset=utf-8' },
+  '/frontend/bridge-client.js': { file: 'frontend/bridge-client.js', type: 'text/javascript; charset=utf-8' },
   '/shared/catalog.json': { file: 'shared/catalog.json', type: 'application/json; charset=utf-8' }
 };
 
@@ -20,7 +25,7 @@ function setSecurityHeaders(res) {
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader(
     'Content-Security-Policy',
-    "default-src 'self'; connect-src 'self' ws://127.0.0.1:* ws://localhost:* ws://[::1]:*; style-src 'self'; script-src 'self'; img-src 'self' data:"
+    "default-src 'self'; connect-src 'self' ws://127.0.0.1:* ws://localhost:* ws://[::1]:*; style-src 'self'; script-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
   );
 }
 

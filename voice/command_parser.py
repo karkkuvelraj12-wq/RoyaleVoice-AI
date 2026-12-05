@@ -104,90 +104,112 @@ def normalize(text: str) -> str:
     return cleaned
 
 
-def _find_cards_in_clause(clause: str, allow_fuzzy: bool = False) -> tuple[list[str], str]:
-    """Extract canonical card matches from a single command clause."""
+_SORTED_CARD_ALIASES = tuple(sorted(CARD_ALIAS_MAP.keys(), key=len, reverse=True))
+_SORTED_LOC_ALIASES = tuple(sorted(LOCATION_ALIAS_MAP.keys(), key=len, reverse=True))
+_CLAUSE_SPLIT_PATTERN = re.compile(
+    r"\s*(?:,?\s*\band\s+then\b|\bfollowed\s+by\b|\bafter\s+that\b|,?\s*\bthen\b|\band\b|,|;)\s*"
+)
+
+
+def _match_exact_card_aliases(clause: str) -> tuple[list[str], str]:
     remaining = f" {clause} "
     found: list[str] = []
-
-    sorted_aliases = sorted(CARD_ALIAS_MAP.keys(), key=len, reverse=True)
-    for alias in sorted_aliases:
+    for alias in _SORTED_CARD_ALIASES:
         pattern = re.compile(r"(?<!\w)" + re.escape(alias) + r"(?!\w)")
         matches = list(pattern.finditer(remaining))
-        if matches:
-            canonical = CARD_ALIAS_MAP[alias]
-            for _ in matches:
-                found.append(canonical)
-            remaining = pattern.sub(" ", remaining)
+        if not matches:
+            continue
+        canonical = CARD_ALIAS_MAP[alias]
+        found.extend([canonical] * len(matches))
+        remaining = pattern.sub(" ", remaining)
+    return found, " ".join(remaining.split())
 
-    remaining_clean = " ".join(remaining.split())
-    if found:
-        return found, remaining_clean
 
-    if not allow_fuzzy:
-        return [], remaining_clean
-
+def _match_fuzzy_card_alias(remaining_clean: str) -> tuple[list[str], str]:
     tokens = [t for t in remaining_clean.split() if t not in ACTION_VERBS and t not in FILLER_WORDS]
-    candidates = tokens + [
-        f"{tokens[i]} {tokens[i + 1]}" for i in range(len(tokens) - 1)
-    ]
-    best_match: tuple[float, str, str] | None = None
-    second_score = 0.0
-
+    candidates = tokens + [f"{tokens[i]} {tokens[i + 1]}" for i in range(len(tokens) - 1)]
+    scored: list[tuple[float, str, str]] = []
     for cand in candidates:
         if len(cand) < 4:
             continue
         for alias, canonical in CARD_ALIAS_MAP.items():
-            score = fuzz.ratio(cand, alias)
-            if best_match is None or score > best_match[0]:
-                if best_match is not None and best_match[1] != canonical:
-                    second_score = max(second_score, best_match[0])
-                best_match = (score, canonical, cand)
-            elif canonical != best_match[1]:
-                second_score = max(second_score, score)
+            scored.append((fuzz.ratio(cand, alias), canonical, cand))
 
-    if best_match and best_match[0] >= 90.0 and (best_match[0] - second_score) >= 12.0:
-        pat = re.compile(r"\b" + re.escape(best_match[2]) + r"\b")
-        remaining_clean = " ".join(pat.sub(" ", remaining_clean, count=1).split())
-        return [best_match[1]], remaining_clean
+    if not scored:
+        return [], remaining_clean
+    scored.sort(key=lambda item: item[0], reverse=True)
+    best_score, best_canon, best_cand = scored[0]
+    second_score = next((s for s, c, _ in scored if c != best_canon), 0.0)
+    if best_score < 90.0 or (best_score - second_score) < 12.0:
+        return [], remaining_clean
 
-    return [], remaining_clean
+    pat = re.compile(r"\b" + re.escape(best_cand) + r"\b")
+    cleaned = " ".join(pat.sub(" ", remaining_clean, count=1).split())
+    return [best_canon], cleaned
+
+
+def _find_cards_in_clause(clause: str, allow_fuzzy: bool = False) -> tuple[list[str], str]:
+    """Extract canonical card matches from a single command clause."""
+    found, remaining_clean = _match_exact_card_aliases(clause)
+    if found or not allow_fuzzy:
+        return found, remaining_clean
+    return _match_fuzzy_card_alias(remaining_clean)
+
+
+def _find_conflicting_direction(tokens: set[str]) -> str | None:
+    for first, second in CONFLICT_GROUPS:
+        if first in tokens and second in tokens:
+            return f"Conflicting location terms: {first} and {second}"
+    return None
+
+
+def _collect_location_matches(text: str) -> tuple[list[str], str]:
+    remaining = f" {text} "
+    matched: list[str] = []
+    for alias in _SORTED_LOC_ALIASES:
+        pattern = re.compile(r"(?<!\w)" + re.escape(alias) + r"(?!\w)")
+        if not pattern.search(remaining):
+            continue
+        canonical = LOCATION_ALIAS_MAP[alias]
+        if canonical not in matched:
+            matched.append(canonical)
+        remaining = pattern.sub(" ", remaining)
+    return matched, remaining
 
 
 def _resolve_location(text: str) -> tuple[str | None, str | None]:
     """Resolve a single unambiguous arena location from the remaining clause text."""
-    padded = f" {text} "
     tokens = set(text.split())
-    for first, second in CONFLICT_GROUPS:
-        if first in tokens and second in tokens:
-            return None, f"Conflicting location terms: {first} and {second}"
+    conflict = _find_conflicting_direction(tokens)
+    if conflict is not None:
+        return None, conflict
 
-    matched_locations: list[str] = []
-    remaining = padded
-    for alias in sorted(LOCATION_ALIAS_MAP.keys(), key=len, reverse=True):
-        pattern = re.compile(r"(?<!\w)" + re.escape(alias) + r"(?!\w)")
-        if pattern.search(remaining):
-            canonical = LOCATION_ALIAS_MAP[alias]
-            if canonical not in matched_locations:
-                matched_locations.append(canonical)
-            remaining = pattern.sub(" ", remaining)
-
+    matched_locations, remaining = _collect_location_matches(text)
     if not matched_locations:
         if "bridge" in tokens:
             return None, "Ambiguous bridge location (specify left bridge or right bridge)"
         return None, "Missing arena location"
-
     if len(matched_locations) > 1:
         return None, f"Conflicting locations: {', '.join(matched_locations)}"
 
-    leftover = [
-        tok
-        for tok in remaining.split()
-        if tok not in ACTION_VERBS and tok not in FILLER_WORDS
-    ]
+    leftover = [tok for tok in remaining.split() if tok not in ACTION_VERBS and tok not in FILLER_WORDS]
     if leftover:
         return None, f"Unrecognized words in command: {' '.join(leftover)}"
-
     return matched_locations[0], None
+
+
+def _parse_single_clause(part: str, *, allow_fuzzy: bool) -> tuple[DeployCommand | None, str | None]:
+    cards, remaining = _find_cards_in_clause(part, allow_fuzzy=allow_fuzzy)
+    if not cards:
+        return None, f"No supported card found in clause: '{part}'"
+    if len(cards) > 1:
+        return None, f"Ambiguous multiple cards in clause: {', '.join(cards)}"
+
+    location, loc_error = _resolve_location(remaining)
+    if loc_error or location is None:
+        return None, loc_error or f"Invalid location in clause: '{part}'"
+
+    return {"card": cards[0], "location": location, "action": "deploy"}, None
 
 
 def parse_commands_detailed(text: str, *, allow_fuzzy: bool = False) -> ParseResult:
@@ -195,61 +217,27 @@ def parse_commands_detailed(text: str, *, allow_fuzzy: bool = False) -> ParseRes
     normalized = normalize(text)
     if not normalized:
         return ParseResult(commands=[], rejected_reason="Empty transcript")
-
     if STOP_INTENT_PATTERN.fullmatch(normalized):
         return ParseResult(
             commands=[],
             rejected_reason="Control stop requested",
             control_intent="emergency_stop",
         )
-
     if NEGATIVE_PATTERN.search(normalized):
-        return ParseResult(
-            commands=[],
-            rejected_reason="Negative or cancel instruction rejected",
-        )
-
+        return ParseResult(commands=[], rejected_reason="Negative or cancel instruction rejected")
     if UNCERTAINTY_PATTERN.search(normalized):
-        return ParseResult(
-            commands=[],
-            rejected_reason="Ambiguous alternative ('or'/'maybe') rejected",
-        )
+        return ParseResult(commands=[], rejected_reason="Ambiguous alternative ('or'/'maybe') rejected")
 
-    raw_parts = re.split(
-        r"\s*(?:,?\s*\band\s+then\b|\bfollowed\s+by\b|\bafter\s+that\b|,?\s*\bthen\b|\band\b|,|;)\s*",
-        normalized,
-    )
-    parts = [part.strip() for part in raw_parts if part and part.strip()]
+    parts = [part.strip() for part in _CLAUSE_SPLIT_PATTERN.split(normalized) if part and part.strip()]
     if not parts:
         return ParseResult(commands=[], rejected_reason="No command clauses found")
 
     commands: list[DeployCommand] = []
     for part in parts:
-        cards, remaining = _find_cards_in_clause(part, allow_fuzzy=allow_fuzzy)
-        if not cards:
-            return ParseResult(
-                commands=[],
-                rejected_reason=f"No supported card found in clause: '{part}'",
-            )
-        if len(cards) > 1:
-            return ParseResult(
-                commands=[],
-                rejected_reason=f"Ambiguous multiple cards in clause: {', '.join(cards)}",
-            )
-
-        location, loc_error = _resolve_location(remaining)
-        if loc_error or location is None:
-            return ParseResult(
-                commands=[],
-                rejected_reason=loc_error or f"Invalid location in clause: '{part}'",
-            )
-
-        commands.append({
-            "card": cards[0],
-            "location": location,
-            "action": "deploy",
-        })
-
+        cmd, error = _parse_single_clause(part, allow_fuzzy=allow_fuzzy)
+        if error or cmd is None:
+            return ParseResult(commands=[], rejected_reason=error)
+        commands.append(cmd)
     return ParseResult(commands=commands)
 
 
@@ -283,10 +271,7 @@ class CommandDeduplicator:
             return False
         ts = time.monotonic() if now is None else now
         sig = self.signature(commands)
-        return (
-            self._last_signature == sig
-            and (ts - self._last_timestamp) < self.cooldown_seconds
-        )
+        return self._last_signature == sig and (ts - self._last_timestamp) < self.cooldown_seconds
 
     def record(self, commands: list[DeployCommand], now: float | None = None) -> None:
         """Record an accepted command sequence."""

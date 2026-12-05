@@ -1,18 +1,18 @@
 # Changelog
 
+## v2.1.0 — Architecture, Security, Testing & Accessibility Hardening (2026-12-05)
+
+### Refactored & Cleaned
+- Split `bridge.py` (`555` lines, Radon MI C) into focused `integration/security.py`, `integration/protocol.py`, `integration/service.py`, and slim CLI `bridge.py` (`37` lines, Radon MI A).
+- Extracted `controller/backends.py` from `controller/action_engine.py` and refactored parser/vision/voice hotspots so zero D/E/F complexity functions remain and all modules achieve Radon Maintainability Index **A**.
+- Split monolithic `app.js` (`866` lines) into `frontend/catalog.js`, `frontend/parser.js`, `frontend/a11y.js`, `frontend/render.js`, `frontend/bridge-client.js`, and coordinator `app.js`.
+- Removed obsolete legacy scripts (`voice/recognizer.py`, `voice/whisper_recognizer.py`, `voice/audio_test.py`, `vision/crop_collection.py`, `vision/add_templates.py`, `vision/live_test.py`).
+
+### Added & Hardened
+- Lazy-loaded `sounddevice` with `AudioInputBackend` dependency injection so headless Linux CI and simulator runs never fail on missing PulseAudio/PortAudio.
+- Added versioned WebSocket protocol (`PROTOCOL_VERSION = "2.0"`), `ReplayNonceGuard` (`request_id` replay protection), and hardened HTTP CSP (`object-src 'none'`, `base-uri 'self'`, `frame-ancestors 'none'`).
+- Added modal `<dialog>` Tab focus trapping & focus restoration in `frontend/a11y.js`.
+- Added Hypothesis property-based tests, `jsdom` + `axe-core` WCAG 2.2 AA tests, ESLint, Radon complexity gate, and Bandit static analysis (`93%` combined Python line+branch coverage across 101+1 tests, 10/10 Node.js tests).
+
 ## v2.0.0 — Comprehensive Upgrade (2026-12-05)
-
-### Added
-- `shared/catalog.json` and `shared/catalog.py` as single source of truth for all 9 cards, costs, aliases, and 8 arena locations.
-- `voice/audio_utils.py`, `voice/engine.py`, `voice/feedback.py`: automatic microphone compatibility discovery, EMA adaptive noise tracking, reliable onset/hangover speech segmentation, warm in-memory Faster-Whisper caching (`base.en` / `small.en`), confidence gating, duplicate cooldowns, and offline TTS with microphone mute guard.
-- `vision/screen_classifier.py`: battle vs deck/menu/match-result/invalid screen classification.
-- `scripts/benchmark.py`: reproducible latency, memory, and independent evaluation benchmark suite.
-- Hardened WebSocket bridge (`bridge.py`) with Origin allowlist, schema validation, rate limiting, emergency stop, and separate M1/M2/M3 telemetry.
-- Accessible M4 dashboard (`index.html`, `styles.css`, `app.js`, `server.cjs`) with health chips, transcript/confidence display, card recognition confidence badges, mic/model settings, text-size/high-contrast/reduced-motion controls, and security headers.
-- Comprehensive `pytest` (87 tests, 90% coverage) + `node --test` (7 tests) + `ruff` + `mypy` + GitHub Actions CI + `Dockerfile`.
-
-### Fixed
-- Fixed `ElixirDetector` undercounting full 10/10 elixir bars as `6/10` by handling bright specular pink/white highlights across all 10 segments.
-- Fixed `CardDetector` crop-offset brittleness by matching `54x64` template inner cores against `66x76` search windows (`±6 px` tolerance) and supporting grayed-out cards.
-- Fixed hardcoded `DEVICE = 9` microphone crashes and removed stale root-level duplicate scripts and backup clutter.
-- Fixed offline CSS font import and CSP compliance in `styles.css` / `server.cjs`.
+- Unified `shared/catalog.json`, upgraded M1–M4 modules, fixed 10/10 elixir highlight detection, added screen classifier, Docker/Cloud Run simulator setup, and initial CI pipeline.

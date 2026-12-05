@@ -132,11 +132,7 @@ def list_compatible_microphones(
         if not is_compat:
             continue
         api_idx = int(dev.get("hostapi", 0))
-        api_name = (
-            str(hostapis[api_idx].get("name", ""))
-            if 0 <= api_idx < len(hostapis)
-            else ""
-        )
+        api_name = str(hostapis[api_idx].get("name", "")) if 0 <= api_idx < len(hostapis) else ""
         compatible.append(
             MicDeviceInfo(
                 index=idx,
@@ -153,6 +149,21 @@ def list_compatible_microphones(
     return compatible
 
 
+def _select_by_preference(devices: list[MicDeviceInfo], preferred: int | str) -> MicDeviceInfo:
+    if isinstance(preferred, int) or (isinstance(preferred, str) and preferred.lstrip("-").isdigit()):
+        target_idx = int(preferred)
+        match = next((dev for dev in devices if dev.index == target_idx), None)
+        if match is None:
+            raise ValueError(f"Requested microphone index {target_idx} is unavailable or incompatible")
+        return match
+
+    target_name = str(preferred).strip().lower()
+    match = next((dev for dev in devices if target_name in dev.name.lower()), None)
+    if match is None:
+        raise ValueError(f"Requested microphone '{preferred}' was not found")
+    return match
+
+
 def select_microphone(
     preferred: int | str | None = None,
     sample_rate: int = 16000,
@@ -166,24 +177,9 @@ def select_microphone(
     )
     if not devices:
         raise RuntimeError("No compatible 16 kHz mono input microphone detected")
-
     if preferred is not None and preferred != "":
-        if isinstance(preferred, int) or (isinstance(preferred, str) and preferred.lstrip("-").isdigit()):
-            target_idx = int(preferred)
-            for dev in devices:
-                if dev.index == target_idx:
-                    return dev
-            raise ValueError(f"Requested microphone index {target_idx} is unavailable or incompatible")
-        target_name = str(preferred).strip().lower()
-        for dev in devices:
-            if target_name in dev.name.lower():
-                return dev
-        raise ValueError(f"Requested microphone '{preferred}' was not found")
-
-    for dev in devices:
-        if dev.is_default:
-            return dev
-    return devices[0]
+        return _select_by_preference(devices, preferred)
+    return next((dev for dev in devices if dev.is_default), devices[0])
 
 
 class AdaptiveNoiseTracker:

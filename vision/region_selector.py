@@ -1,4 +1,3 @@
-
 import json
 from pathlib import Path
 
@@ -19,31 +18,17 @@ def main():
     preview_width = 260
     scale = preview_width / width
 
-    preview = cv2.resize(
-        frame,
-        (preview_width, int(height * scale))
-    )
+    preview = cv2.resize(frame, (preview_width, int(height * scale)))
 
     regions = {}
 
-    names = [
-        "card_1",
-        "card_2",
-        "card_3",
-        "card_4",
-        "elixir"
-    ]
+    names = ["card_1", "card_2", "card_3", "card_4", "elixir"]
 
     for name in names:
         print(f"\nSelect region: {name}")
         print("Drag a rectangle and press ENTER")
 
-        x, y, w, h = cv2.selectROI(
-            "Select " + name,
-            preview,
-            showCrosshair=True,
-            fromCenter=False
-        )
+        x, y, w, h = cv2.selectROI("Select " + name, preview, showCrosshair=True, fromCenter=False)
 
         cv2.destroyAllWindows()
 
@@ -55,27 +40,21 @@ def main():
             "x": x / preview.shape[1],
             "y": y / preview.shape[0],
             "w": w / preview.shape[1],
-            "h": h / preview.shape[0]
+            "h": h / preview.shape[0],
         }
 
         print(f"{name} saved")
 
     output = ROOT / "assets" / "regions.json"
 
-    output.parent.mkdir(
-        parents=True,
-        exist_ok=True
-    )
+    output.parent.mkdir(parents=True, exist_ok=True)
 
     with open(output, "w") as file:
         json.dump(regions, file, indent=4)
 
     screenshot = ROOT / "assets" / "screenshots" / "reference.png"
 
-    screenshot.parent.mkdir(
-        parents=True,
-        exist_ok=True
-    )
+    screenshot.parent.mkdir(parents=True, exist_ok=True)
 
     cv2.imwrite(str(screenshot), frame)
 

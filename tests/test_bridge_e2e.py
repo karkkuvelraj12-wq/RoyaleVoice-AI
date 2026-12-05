@@ -64,7 +64,9 @@ def test_process_ws_request_origin_enforcement() -> None:
 
 def test_ws_message_schema_validation() -> None:
     valid = bridge.validate_ws_message(
-        json.dumps({"type": "commands", "commands": [{"card": "Knight", "location": "middle", "action": "deploy"}]})
+        json.dumps(
+            {"type": "commands", "commands": [{"card": "Knight", "location": "middle", "action": "deploy"}]}
+        )
     )
     assert valid["type"] == "commands"
 
@@ -73,8 +75,12 @@ def test_ws_message_schema_validation() -> None:
         json.dumps([1, 2, 3]),
         json.dumps({"type": "exec_shell"}),
         json.dumps({"type": "commands", "commands": []}),
-        json.dumps({"type": "commands", "commands": [{"card": "Dragon", "location": "middle", "action": "deploy"}]}),
-        json.dumps({"type": "commands", "commands": [{"card": "Knight", "location": "middle", "action": "delete"}]}),
+        json.dumps(
+            {"type": "commands", "commands": [{"card": "Dragon", "location": "middle", "action": "deploy"}]}
+        ),
+        json.dumps(
+            {"type": "commands", "commands": [{"card": "Knight", "location": "middle", "action": "delete"}]}
+        ),
         json.dumps({"type": "set_config", "model": "gpt-4"}),
         json.dumps({"type": "set_config", "min_confidence": 2.0}),
         "x" * (bridge.MAX_WS_MESSAGE_BYTES + 10),
@@ -91,25 +97,33 @@ def test_end_to_end_bridge_handler_simulator_and_security() -> None:
         )
         srv_bridge = bridge.RoyaleVoiceBridge(live_mode=False, voice_engine=voice_engine)
 
-        ws = FakeWebSocket([
-            "{bad json",
-            json.dumps({
-                "type": "commands",
-                "commands": [{"card": "Knight", "location": "middle", "action": "deploy"}],
-                "state": {"elixir": 10, "hand": ["Giant", "Knight", "Mini P.E.K.K.A.", "Fireball"]},
-            }),
-            json.dumps({"type": "emergency_stop"}),
-            json.dumps({
-                "type": "commands",
-                "commands": [{"card": "Fireball", "location": "right bridge", "action": "deploy"}],
-                "state": {"elixir": 7, "hand": ["Giant", "Unknown", "Mini P.E.K.K.A.", "Fireball"]},
-            }),
-            json.dumps({"type": "resume"}),
-            json.dumps({"type": "set_config", "model": "small.en", "min_confidence": 0.55, "tts_enabled": False}),
-            json.dumps({"type": "start_listening"}),
-            json.dumps({"type": "refresh_vision"}),
-            json.dumps({"type": "get_status"}),
-        ])
+        ws = FakeWebSocket(
+            [
+                "{bad json",
+                json.dumps(
+                    {
+                        "type": "commands",
+                        "commands": [{"card": "Knight", "location": "middle", "action": "deploy"}],
+                        "state": {"elixir": 10, "hand": ["Giant", "Knight", "Mini P.E.K.K.A.", "Fireball"]},
+                    }
+                ),
+                json.dumps({"type": "emergency_stop"}),
+                json.dumps(
+                    {
+                        "type": "commands",
+                        "commands": [{"card": "Fireball", "location": "right bridge", "action": "deploy"}],
+                        "state": {"elixir": 7, "hand": ["Giant", "Unknown", "Mini P.E.K.K.A.", "Fireball"]},
+                    }
+                ),
+                json.dumps({"type": "resume"}),
+                json.dumps(
+                    {"type": "set_config", "model": "small.en", "min_confidence": 0.55, "tts_enabled": False}
+                ),
+                json.dumps({"type": "start_listening"}),
+                json.dumps({"type": "refresh_vision"}),
+                json.dumps({"type": "get_status"}),
+            ]
+        )
 
         with (
             patch.object(voice_engine, "get_microphones", return_value=[]),
@@ -185,7 +199,9 @@ def test_bridge_live_mode_rate_limit_and_error_paths() -> None:
             config=VoiceConfig(tts_enabled=False),
             model_factory=lambda *a, **kw: MagicMock(),
         )
-        srv_bridge = bridge.RoyaleVoiceBridge(live_mode=True, capture_backend="mss", voice_engine=voice_engine)
+        srv_bridge = bridge.RoyaleVoiceBridge(
+            live_mode=True, capture_backend="mss", voice_engine=voice_engine
+        )
 
         # 1. Live capture success followed by commands using live vision state (no client state)
         snap = FrameSnapshot(
@@ -198,17 +214,19 @@ def test_bridge_live_mode_rate_limit_and_error_paths() -> None:
         )
         msgs = [
             json.dumps({"type": "stop_listening"}),
-            json.dumps({
-                "type": "commands",
-                "commands": [{"card": "Knight", "location": "middle", "action": "deploy"}],
-            }),
+            json.dumps(
+                {
+                    "type": "commands",
+                    "commands": [{"card": "Knight", "location": "middle", "action": "deploy"}],
+                }
+            ),
         ] + [json.dumps({"type": "get_status"}) for _ in range(45)]
 
         ws = FakeWebSocket(msgs)
         with (
             patch.object(voice_engine, "get_microphones", return_value=[]),
             patch.object(srv_bridge.capture_manager, "capture", return_value=snap),
-            patch("bridge.time.monotonic", return_value=1000.1),
+            patch("integration.service.time.monotonic", return_value=1000.1),
         ):
             await srv_bridge.handle_client(ws)
 
@@ -216,19 +234,25 @@ def test_bridge_live_mode_rate_limit_and_error_paths() -> None:
         assert any(m["type"] == "error" and "Rate limit exceeded" in m["message"] for m in ws.sent)
 
         # 2. Live capture failure reports failed action_result visibly
-        ws_err = FakeWebSocket([
-            json.dumps({
-                "type": "commands",
-                "commands": [{"card": "Knight", "location": "middle", "action": "deploy"}],
-            }),
-        ])
+        ws_err = FakeWebSocket(
+            [
+                json.dumps(
+                    {
+                        "type": "commands",
+                        "commands": [{"card": "Knight", "location": "middle", "action": "deploy"}],
+                    }
+                ),
+            ]
+        )
         with (
             patch.object(voice_engine, "get_microphones", return_value=[]),
             patch.object(srv_bridge.capture_manager, "capture", side_effect=RuntimeError("ADB disconnected")),
         ):
             await srv_bridge.handle_client(ws_err)
         assert any(
-            m["type"] == "action_result" and m["data"]["status"] == "failed" and "Capture failed" in m["data"]["message"]
+            m["type"] == "action_result"
+            and m["data"]["status"] == "failed"
+            and "Capture failed" in m["data"]["message"]
             for m in ws_err.sent
         )
 
@@ -263,14 +287,23 @@ def test_bridge_config_errors_and_controller_exception_handling() -> None:
         )
         srv_bridge = bridge.RoyaleVoiceBridge(live_mode=False, voice_engine=voice_engine)
 
-        ws = FakeWebSocket([
-            json.dumps({"type": "set_config", "device": "missing-mic"}),
-            json.dumps({
-                "type": "commands",
-                "commands": [{"card": "Knight", "location": "middle", "action": "deploy"}],
-                "state": {"elixir": 10, "hand": ["Giant", "Knight", "Mini P.E.K.K.A.", "Fireball"], "screen_type": "deck", "valid": False},
-            }),
-        ])
+        ws = FakeWebSocket(
+            [
+                json.dumps({"type": "set_config", "device": "missing-mic"}),
+                json.dumps(
+                    {
+                        "type": "commands",
+                        "commands": [{"card": "Knight", "location": "middle", "action": "deploy"}],
+                        "state": {
+                            "elixir": 10,
+                            "hand": ["Giant", "Knight", "Mini P.E.K.K.A.", "Fireball"],
+                            "screen_type": "deck",
+                            "valid": False,
+                        },
+                    }
+                ),
+            ]
+        )
         with (
             patch.object(voice_engine, "get_microphones", return_value=[]),
             patch.object(voice_engine, "update_config", side_effect=ValueError("bad device")),
@@ -278,7 +311,12 @@ def test_bridge_config_errors_and_controller_exception_handling() -> None:
             await srv_bridge.handle_client(ws)
 
         assert any(m["type"] == "error" and "Config error" in m["message"] for m in ws.sent)
-        assert any(m["type"] == "action_result" and m["data"]["status"] == "failed" and "Non-battle" in m["data"]["message"] for m in ws.sent)
+        assert any(
+            m["type"] == "action_result"
+            and m["data"]["status"] == "failed"
+            and "Non-battle" in m["data"]["message"]
+            for m in ws.sent
+        )
 
     asyncio.run(scenario())
 
@@ -287,9 +325,27 @@ def test_bridge_validate_extra_branches() -> None:
     for bad in [
         b"{bad",
         123,  # type: ignore[arg-type]
-        json.dumps({"type": "commands", "commands": {"card": "Knight", "location": "middle", "action": "deploy"}, "state": "bad"}),
-        json.dumps({"type": "commands", "commands": {"card": "Knight", "location": "middle", "action": "deploy"}, "state": {"hand": ["Knight"], "elixir": 5}}),
-        json.dumps({"type": "commands", "commands": {"card": "Knight", "location": "middle", "action": "deploy"}, "state": {"hand": ["Knight", "Archers", "Giant", "Fireball"], "elixir": 99}}),
+        json.dumps(
+            {
+                "type": "commands",
+                "commands": {"card": "Knight", "location": "middle", "action": "deploy"},
+                "state": "bad",
+            }
+        ),
+        json.dumps(
+            {
+                "type": "commands",
+                "commands": {"card": "Knight", "location": "middle", "action": "deploy"},
+                "state": {"hand": ["Knight"], "elixir": 5},
+            }
+        ),
+        json.dumps(
+            {
+                "type": "commands",
+                "commands": {"card": "Knight", "location": "middle", "action": "deploy"},
+                "state": {"hand": ["Knight", "Archers", "Giant", "Fireball"], "elixir": 99},
+            }
+        ),
         json.dumps({"type": "set_config", "tts_enabled": "yes"}),
         json.dumps({"type": "set_config", "device": [1, 2]}),
     ]:

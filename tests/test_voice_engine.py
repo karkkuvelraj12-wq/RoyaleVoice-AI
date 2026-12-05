@@ -159,7 +159,9 @@ def test_confidence_checks_and_no_speech_rejection() -> None:
 def test_transcribe_valid_and_duplicate_cooldown() -> None:
     engine = OfflineVoiceEngine(
         config=VoiceConfig(cooldown_seconds=5.0, tts_enabled=False),
-        model_factory=lambda *a, **kw: FakeWhisperModel([FakeSegment("Drop Valkyrie in the middle", -0.15, 0.02)]),
+        model_factory=lambda *a, **kw: FakeWhisperModel(
+            [FakeSegment("Drop Valkyrie in the middle", -0.15, 0.02)]
+        ),
     )
     first = engine.transcribe_audio(np.ones(1600, dtype=np.float32))
     assert first.commands == [{"card": "Valkyrie", "location": "middle", "action": "deploy"}]
@@ -289,7 +291,9 @@ def test_voice_engine_listening_loop_and_config_update() -> None:
 
     engine = OfflineVoiceEngine(
         config=VoiceConfig(model_name="base.en", tts_enabled=False),
-        model_factory=lambda *a, **kw: FakeWhisperModel([FakeSegment("Drop Knight in the middle", -0.1, 0.02)]),
+        model_factory=lambda *a, **kw: FakeWhisperModel(
+            [FakeSegment("Drop Knight in the middle", -0.1, 0.02)]
+        ),
         audio_backend=backend,
     )
     mics = engine.get_microphones()

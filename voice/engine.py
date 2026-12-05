@@ -99,14 +99,8 @@ def compute_segment_confidence(segments: list[Any]) -> tuple[float, float]:
     """Compute bounded speech confidence [0, 1] and worst no_speech_prob from Whisper segments."""
     if not segments:
         return 0.0, 1.0
-    avg_logprobs = [
-        float(getattr(seg, "avg_logprob", -1.5))
-        for seg in segments
-    ]
-    no_speech_probs = [
-        float(getattr(seg, "no_speech_prob", 0.0))
-        for seg in segments
-    ]
+    avg_logprobs = [float(getattr(seg, "avg_logprob", -1.5)) for seg in segments]
+    no_speech_probs = [float(getattr(seg, "no_speech_prob", 0.0)) for seg in segments]
     mean_logprob = sum(avg_logprobs) / len(avg_logprobs)
     confidence = max(0.0, min(1.0, math.exp(mean_logprob)))
     worst_no_speech = max(0.0, min(1.0, max(no_speech_probs)))
@@ -302,6 +296,105 @@ class OfflineVoiceEngine:
             latency_ms=latency_ms,
         )
 
+    def _drain_audio_queue(self) -> None:
+        while not self._audio_queue.empty():
+            try:
+                self._audio_queue.get_nowait()
+            except queue.Empty:
+                break
+
+    def _calibrate_noise_floor(self, tracker: AdaptiveNoiseTracker) -> None:
+        cal_blocks: list[np.ndarray] = []
+        deadline = time.monotonic() + 1.5
+        while len(cal_blocks) < 10 and not self._stop_event.is_set() and time.monotonic() < deadline:
+            try:
+                cal_blocks.append(self._audio_queue.get(timeout=0.2))
+            except queue.Empty:
+                continue
+        tracker.calibrate_from_blocks(cal_blocks)
+
+    def _process_listening_loop(
+        self,
+        segmenter: SpeechSegmenter,
+        on_transcription: Callable[[VoiceTranscription], None],
+    ) -> None:
+        while not self._stop_event.is_set():
+            if self.feedback.is_mic_muted():
+                segmenter.reset()
+                self._drain_audio_queue()
+                time.sleep(0.05)
+                continue
+            try:
+                block = self._audio_queue.get(timeout=0.15)
+            except queue.Empty:
+                continue
+
+            utterance = segmenter.push_block(block)
+            if utterance is None:
+                continue
+
+            result = self.transcribe_audio(utterance)
+            if (
+                not result.commands
+                and result.rejected_reason
+                and result.transcript
+                and not result.is_duplicate
+                and result.control_intent != "emergency_stop"
+            ):
+                self.feedback.speak_result(False, result.rejected_reason)
+            on_transcription(result)
+            self._drain_audio_queue()
+
+    def _run_listening_worker(
+        self,
+        backend: Any,
+        mic: MicDeviceInfo,
+        on_transcription: Callable[[VoiceTranscription], None],
+        on_status: Callable[[dict[str, Any]], None] | None,
+    ) -> None:
+        tracker = AdaptiveNoiseTracker()
+        segmenter = SpeechSegmenter(noise_tracker=tracker)
+
+        def _audio_callback(indata: np.ndarray, _frames: int, _time_info: Any, _status: Any) -> None:
+            if self._stop_event.is_set() or self.feedback.is_mic_muted():
+                return
+            try:
+                self._audio_queue.put_nowait(indata.copy().flatten())
+            except queue.Full:
+                pass
+
+        try:
+            with backend.InputStream(
+                device=mic.index,
+                samplerate=SAMPLE_RATE,
+                blocksize=BLOCK_SIZE,
+                channels=1,
+                dtype="float32",
+                callback=_audio_callback,
+            ):
+                self.is_listening = True
+                self._calibrate_noise_floor(tracker)
+                if on_status:
+                    on_status(
+                        {
+                            "listening": True,
+                            "microphone": mic.to_dict(),
+                            "noise_floor": round(tracker.noise_floor, 5),
+                            "threshold": round(tracker.threshold, 5),
+                            "model": self.config.model_name,
+                        }
+                    )
+                self._process_listening_loop(segmenter, on_transcription)
+        except Exception as exc:
+            self.last_error = str(exc)
+            logger.error("Voice capture error: %s", exc)
+            if on_status:
+                on_status({"listening": False, "error": str(exc)})
+        finally:
+            self.is_listening = False
+            if on_status:
+                on_status({"listening": False, "microphone": mic.to_dict()})
+
     def start_listening(
         self,
         on_transcription: Callable[[VoiceTranscription], None],
@@ -326,97 +419,11 @@ class OfflineVoiceEngine:
         self._active_mic = mic
         self.last_error = None
         self._stop_event.clear()
-
-        while not self._audio_queue.empty():
-            try:
-                self._audio_queue.get_nowait()
-            except queue.Empty:
-                break
-
-        def _worker() -> None:
-            tracker = AdaptiveNoiseTracker()
-            segmenter = SpeechSegmenter(noise_tracker=tracker)
-
-            def _audio_callback(indata: np.ndarray, frames: int, time_info: Any, status: Any) -> None:
-                if self._stop_event.is_set() or self.feedback.is_mic_muted():
-                    return
-                try:
-                    self._audio_queue.put_nowait(indata.copy().flatten())
-                except queue.Full:
-                    pass
-
-            try:
-                with backend.InputStream(
-                    device=mic.index,
-                    samplerate=SAMPLE_RATE,
-                    blocksize=BLOCK_SIZE,
-                    channels=1,
-                    dtype="float32",
-                    callback=_audio_callback,
-                ):
-                    self.is_listening = True
-                    # Quick 1.0 s ambient noise calibration (10 blocks * 100 ms)
-                    cal_blocks: list[np.ndarray] = []
-                    deadline = time.monotonic() + 1.5
-                    while len(cal_blocks) < 10 and not self._stop_event.is_set() and time.monotonic() < deadline:
-                        try:
-                            cal_blocks.append(self._audio_queue.get(timeout=0.2))
-                        except queue.Empty:
-                            continue
-                    tracker.calibrate_from_blocks(cal_blocks)
-
-                    if on_status:
-                        on_status({
-                            "listening": True,
-                            "microphone": mic.to_dict(),
-                            "noise_floor": round(tracker.noise_floor, 5),
-                            "threshold": round(tracker.threshold, 5),
-                            "model": self.config.model_name,
-                        })
-
-                    while not self._stop_event.is_set():
-                        if self.feedback.is_mic_muted():
-                            segmenter.reset()
-                            while not self._audio_queue.empty():
-                                try:
-                                    self._audio_queue.get_nowait()
-                                except queue.Empty:
-                                    break
-                            time.sleep(0.05)
-                            continue
-                        try:
-                            block = self._audio_queue.get(timeout=0.15)
-                        except queue.Empty:
-                            continue
-
-                        utterance = segmenter.push_block(block)
-                        if utterance is None:
-                            continue
-
-                        result = self.transcribe_audio(utterance)
-                        if not result.commands and result.rejected_reason and result.transcript:
-                            if not result.is_duplicate and result.control_intent != "emergency_stop":
-                                self.feedback.speak_result(False, result.rejected_reason)
-                        on_transcription(result)
-
-                        # Drain stale buffered audio accumulated during inference
-                        while not self._audio_queue.empty():
-                            try:
-                                self._audio_queue.get_nowait()
-                            except queue.Empty:
-                                break
-            except Exception as exc:
-                self.last_error = str(exc)
-                logger.error("Voice capture error: %s", exc)
-                if on_status:
-                    on_status({"listening": False, "error": str(exc)})
-            finally:
-                self.is_listening = False
-                if on_status:
-                    on_status({"listening": False, "microphone": mic.to_dict()})
+        self._drain_audio_queue()
 
         self._listen_thread = threading.Thread(
-            target=_worker,
+            target=self._run_listening_worker,
+            args=(backend, mic, on_transcription, on_status),
             name="royalevoice-mic",
             daemon=True,
         )

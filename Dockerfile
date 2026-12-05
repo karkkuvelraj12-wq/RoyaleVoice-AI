@@ -6,6 +6,7 @@ FROM node:22-alpine
 WORKDIR /app
 
 COPY package.json server.cjs index.html styles.css app.js ./
+COPY frontend ./frontend
 COPY shared/catalog.json ./shared/catalog.json
 
 ENV HOST=0.0.0.0

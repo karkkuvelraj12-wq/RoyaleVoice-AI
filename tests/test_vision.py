@@ -60,7 +60,10 @@ def test_real_collection_deck_screen_rejected() -> None:
     assert engine.is_snapshot_fresh(state) is False
 
 
-@pytest.mark.parametrize("bad_frame", [None, np.array([]), np.zeros((50, 50, 3), dtype=np.uint8), np.full((600, 300, 3), 120, dtype=np.uint8)])
+@pytest.mark.parametrize(
+    "bad_frame",
+    [None, np.array([]), np.zeros((50, 50, 3), dtype=np.uint8), np.full((600, 300, 3), 120, dtype=np.uint8)],
+)
 def test_corrupted_and_blank_screenshots_rejected(bad_frame) -> None:
     engine = VisionEngine()
     state = engine.get_game_state(bad_frame)

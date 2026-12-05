@@ -3,11 +3,11 @@
 ## End-to-End Pipeline
 
 ```text
-[Microphone 16kHz] -> voice/audio_utils.py (Compatibility Check, EMA Noise, Segmenter)
+[Microphone 16kHz] -> voice/audio_utils.py (Lazy Sounddevice + DI, EMA Noise, Segmenter)
                    -> voice/engine.py (Cached Faster-Whisper base.en / small.en, Confidence Gate)
                    -> voice/command_parser.py (Normalize, Aliases, Conflict Check, Dedup)
-                   -> bridge.py (WebSocket Server ws://127.0.0.1:8765)
-                   -> M4 Dashboard (index.html / app.js)
+                   -> integration/service.py (RoyaleVoiceBridge over ws://127.0.0.1:8765)
+                   -> frontend/*.js + app.js (Modular Accessible M4 Control Room)
 
 [Screen / Reference] -> vision/screen_capture.py (Single-flight ADB/MSS + Frame Buffer)
                      -> vision/screen_classifier.py (Battle vs Deck / Menu / Match Result)
@@ -18,7 +18,7 @@
 [Validated Commands + Fresh Snapshot]
                      -> controller/action_engine.py (Strict State, Stale, Dup, Cost, E-Stop Checks)
                      -> controller/arena_mapping.py (ArenaBounds Normalized Coordinate Transform)
-                     -> Simulator (default) OR AuthorizedADBBackend (explicitly gated)
+                     -> controller/backends.py (Simulator OR explicitly gated AuthorizedADBBackend)
                      -> voice/feedback.py (Offline TTS + Mic Mute Guard) + M4 UI Updates
 ```
 
@@ -28,7 +28,7 @@
 - `shared/catalog.json` & `shared/catalog.py`: Single source of truth for the 9 canonical cards, elixir costs, recognition aliases, UI colors/glyphs, and 8 canonical arena deployment locations with normalized and SVG coordinates.
 
 ### M1: Offline Voice Recognition (`voice/`)
-- `voice/audio_utils.py`: `list_compatible_microphones()` tests 16 kHz mono float32 support via `sounddevice.check_input_settings`; `AdaptiveNoiseTracker` learns background RMS floor and tracks drift via EMA; `SpeechSegmenter` enforces 2-block onset confirmation, hangover silence frames, and pre-roll while preserving natural audio frequencies.
+- `voice/audio_utils.py`: Lazy-loads `sounddevice` only when hardware access is requested, exposes `AudioInputBackend` dependency injection for headless testing, checks 16 kHz mono float32 support via `check_device_compatibility()`, tracks background RMS drift with `AdaptiveNoiseTracker`, and segments utterances cleanly with `SpeechSegmenter`.
 - `voice/command_parser.py`: `parse_commands_detailed()` handles natural-language and short commands, ordered multi-command clauses, negative/uncertainty rejection, conflicting location rejection, and `CommandDeduplicator` cooldown filtering.
 - `voice/engine.py`: `OfflineVoiceEngine` caches loaded `WhisperModel` instances (`base.en` / `small.en`, `local_files_only=True`) across listening sessions and computes confidence from `avg_logprob` and `no_speech_prob`.
 - `voice/feedback.py`: `SpeechFeedbackEngine` queues offline `pyttsx3` confirmations/alerts in a background thread and asserts `is_mic_muted()` during playback plus a `0.45 s` post-speech guard window.
@@ -42,8 +42,12 @@
 
 ### M3: Controller (`controller/`)
 - `controller/arena_mapping.py`: `ArenaBounds` + `coordinates()` maps canonical locations to calibrated pixel coordinates.
-- `controller/action_engine.py`: `ActionEngine` enforces non-battle rejection, snapshot age limits, duplicate command blocking, card/elixir/location checks, emergency stop (`trigger_emergency_stop` / `clear_emergency_stop`), and strict isolation between `Simulator` and `AuthorizedADBBackend`.
+- `controller/backends.py`: Isolates `Simulator` (default) from `AuthorizedADBBackend` (strictly gated by `authorized=True` and `ROYALE_ALLOW_ADB_EXECUTION=1`).
+- `controller/action_engine.py`: `ActionEngine` enforces non-battle rejection, snapshot age limits, duplicate command blocking, card/elixir/location checks, and emergency stop (`trigger_emergency_stop` / `clear_emergency_stop`).
 
-### M4: Integration Bridge & Dashboard (`bridge.py`, `server.cjs`, `index.html`, `styles.css`, `app.js`)
-- `bridge.py`: Localhost WebSocket server coordinating M1, M2, M3, and M4 with Origin validation, schema checking, rate limiting, and real latency telemetry.
-- `server.cjs`: Static HTTP server with strict security headers, `/healthz`, and `/shared/catalog.json` serving.
+### M4: Integration & Modular Dashboard (`integration/`, `bridge.py`, `frontend/`, `server.cjs`)
+- `integration/security.py`: Origin allowlist validation, log control-char sanitization, sliding-window rate limiting, and `ReplayNonceGuard` (`request_id` replay protection).
+- `integration/protocol.py`: Versioned WebSocket protocol (`PROTOCOL_VERSION = "2.0"`) with strict per-message-type validators.
+- `integration/service.py` & `bridge.py`: `RoyaleVoiceBridge` coordinates M1, M2, M3, and M4 clients with clean handler dispatch and session cleanup.
+- `frontend/catalog.js`, `frontend/parser.js`, `frontend/a11y.js`, `frontend/render.js`, `frontend/bridge-client.js`, `app.js`: Modular browser UI with dialog focus trapping, live ARIA alerts, SVG rendering, and strict inbound WebSocket event validation.
+- `server.cjs`: Static HTTP server with strict CSP, security headers, `/healthz`, and `/shared/catalog.json`.
