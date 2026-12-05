@@ -1,8 +1,9 @@
 
-import cv2
 import json
 from pathlib import Path
 from time import perf_counter, sleep
+
+import cv2
 
 from vision.vision_engine import VisionEngine
 

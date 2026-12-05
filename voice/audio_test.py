@@ -1,7 +1,8 @@
 
-import sounddevice as sd
-import numpy as np
 import wave
+
+import numpy as np
+import sounddevice as sd
 
 DEVICE = 1
 RATE = 16000

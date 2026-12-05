@@ -1,243 +1,100 @@
+"""CLI entry point for standalone hands-free offline voice recognition."""
 
-import queue
+from __future__ import annotations
+
+import argparse
 import json
+import sys
 import time
-import numpy as np
-import sounddevice as sd
-
 from pathlib import Path
-from collections import deque
-from faster_whisper import WhisperModel
-from command_parser import parse_commands
+from typing import Any
 
-SAMPLE_RATE = 16000
-DEVICE = 1
-BLOCK_SIZE = 1600
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
-SILENCE_BLOCKS = 7
-MAX_BLOCKS = 80
-MIN_BLOCKS = 4
-
-audio_queue = queue.Queue(maxsize=150)
-
-MODEL_DIR = (
-    Path(__file__).resolve().parent.parent
-    / "models"
+from voice.audio_utils import list_compatible_microphones  # noqa: E402
+from voice.engine import (  # noqa: E402
+    ALLOWED_MODELS,
+    OfflineVoiceEngine,
+    VoiceConfig,
+    VoiceTranscription,
 )
 
 
-def callback(indata, frames, time_info, status):
-    try:
-        audio_queue.put_nowait(
-            indata.copy().flatten()
-        )
-    except queue.Full:
-        pass
+def _write_ipc_command(output_path: Path, payload: dict[str, Any]) -> None:
+    temp_path = output_path.with_suffix(".tmp")
+    temp_path.write_text(json.dumps(payload), encoding="utf-8")
+    temp_path.replace(output_path)
 
 
-def get_volume(block):
-    return float(np.sqrt(np.mean(block ** 2)))
-
-
-def calibrate_noise():
-    print("\nCalibrating background noise...")
-    print("Please remain silent for 3 seconds.")
-
-    levels = []
-
-    for _ in range(30):
-        block = audio_queue.get()
-        levels.append(get_volume(block))
-
-    noise = float(np.median(levels))
-    threshold = max(0.012, noise * 2.0)
-
-    print(f"Background noise: {noise:.4f}")
-    print(f"Speech threshold: {threshold:.4f}")
-    print("Calibration completed!")
-
-    return threshold
-
-
-def process_audio(model, recorded):
-
-    audio = np.concatenate(recorded)
-
-    # Reduce DC offset
-    audio = audio - np.mean(audio)
-
-    # Audio preprocessing
-    audio = (
-        np.diff(audio, prepend=audio[0]) * 0.5
-        + audio * 0.5
+def start_listening(
+    model_name: str = "base.en",
+    device: int | str | None = None,
+    min_confidence: float = 0.45,
+    tts_enabled: bool = True,
+) -> None:
+    """Run continuous hands-free listening loop in standalone CLI mode."""
+    config = VoiceConfig(
+        model_name=model_name,
+        device=device,
+        min_confidence=min_confidence,
+        tts_enabled=tts_enabled,
     )
+    engine = OfflineVoiceEngine(config=config)
+    output_path = ROOT / "voice_command.json"
 
-    peak = np.max(np.abs(audio))
+    def handle_transcription(res: VoiceTranscription) -> None:
+        if not res.transcript:
+            return
+        print(f"\nRecognized ({res.confidence:.2f}): {res.transcript}")
+        if res.commands:
+            print("COMMAND PARSED:")
+            print(json.dumps(res.commands, indent=2))
+            _write_ipc_command(output_path, res.to_payload())
+            engine.feedback.speak_result(
+                True,
+                ", ".join(f"{c['card']} {c['location']}" for c in res.commands),
+            )
+        else:
+            print(f"Rejected: {res.rejected_reason}")
+        print(f"Processing time: {res.latency_ms:.0f} ms")
 
-    if peak < 0.005:
-        return
-
-    audio = audio / peak * 0.9
-
-    start = time.perf_counter()
-
-    segments, _ = model.transcribe(
-        audio,
-        language="en",
-        beam_size=3,
-        vad_filter=True,
-        condition_on_previous_text=False,
-        initial_prompt=(
-            "Clash Royale game commands. "
-            "Drop, deploy, place, cast, then. "
-            "Knight, Archers, Giant, Valkyrie, "
-            "Fireball, Mini Pekka, Hog Rider, "
-            "Wizard, Musketeer, Arrows, Witch. "
-            "Left bridge, right bridge, "
-            "upper middle, lower middle, "
-            "upper left, upper right, "
-            "lower left, lower right, "
-            "left middle, right middle."
-        )
-    )
-
-    segments = list(segments)
-
-    text = " ".join(
-        s.text for s in segments
-    ).strip()
-
-    if not text:
-        return
-
-    print("\nRecognized:", text)
-
-    commands = parse_commands(text)
-
-    
-    if commands:
-        print("COMMAND PARSED:")
-        print(json.dumps(commands, indent=4))
-
-        output = {
-            "type": "voice",
-            "transcript": text,
-            "commands": commands
-        }
-
-        output_path = MODEL_DIR.parent / "voice_command.json"
-        temp_path = output_path.with_suffix(".tmp")
-
-        temp_path.write_text(
-            json.dumps(output),
-            encoding="utf-8"
-        )
-
-        temp_path.replace(output_path)
-
-        print("Command saved for bridge!")
-
-    else:
-        print("Invalid command. Please repeat.")
-
-
-    
-
-    latency = (
-        time.perf_counter() - start
-    ) * 1000
-
-    print(f"Processing time: {latency:.0f} ms")
-
-
-def start_listening():
-
-    print("Loading offline AI model...")
-
-    model = WhisperModel(
-        "base.en",
-        device="cpu",
-        compute_type="int8",
-        download_root=str(MODEL_DIR),
-        local_files_only=True
-    )
-
-    recording = False
-    recorded = []
-    silence = 0
-
-    pre_roll = deque(maxlen=4)
-
-    print("\nRoyaleVoice AI - Enhanced Mode")
+    mic = engine.start_listening(on_transcription=handle_transcription)
+    print(f"RoyaleVoice AI - M1 Ready | Model: {model_name} | Mic [{mic.index}]: {mic.name}")
     print("Press Ctrl+C to stop.")
-
     try:
-        with sd.InputStream(
-            device=DEVICE,
-            samplerate=SAMPLE_RATE,
-            blocksize=BLOCK_SIZE,
-            channels=1,
-            dtype="float32",
-            callback=callback
-        ):
-
-            threshold = calibrate_noise()
-
-            print("\nListening...")
-
-            while True:
-
-                block = audio_queue.get()
-                volume = get_volume(block)
-
-                if not recording:
-
-                    pre_roll.append(block)
-
-                    if volume > threshold:
-
-                        recording = True
-                        recorded = list(pre_roll)
-                        silence = 0
-
-                        print("Speech detected...")
-
-                else:
-
-                    recorded.append(block)
-
-                    if volume < threshold:
-                        silence += 1
-                    else:
-                        silence = 0
-
-                    if (
-                        silence >= SILENCE_BLOCKS
-                        or len(recorded) >= MAX_BLOCKS
-                    ):
-
-                        if len(recorded) >= MIN_BLOCKS:
-
-                            print("Processing...")
-                            process_audio(model, recorded)
-
-                        recording = False
-                        recorded = []
-                        silence = 0
-
-                        pre_roll.clear()
-
-                        while True:
-                            try:
-                                audio_queue.get_nowait()
-                            except queue.Empty:
-                                break
-
-                        print("\nListening...")
-
+        while engine.is_listening or engine.last_error is None:
+            time.sleep(0.25)
     except KeyboardInterrupt:
         print("\nVoice engine stopped.")
+    finally:
+        engine.close()
+
+
+def main() -> int:
+    """CLI entrypoint supporting microphone listing and model selection."""
+    parser = argparse.ArgumentParser(description="RoyaleVoice M1 Offline Voice Engine")
+    parser.add_argument("--model", choices=ALLOWED_MODELS, default="base.en")
+    parser.add_argument("--device", default=None, help="Microphone index or name substring")
+    parser.add_argument("--min-confidence", type=float, default=0.45)
+    parser.add_argument("--no-tts", action="store_true")
+    parser.add_argument("--list-mics", action="store_true")
+    args = parser.parse_args()
+
+    if args.list_mics:
+        mics = list_compatible_microphones()
+        print(json.dumps([m.to_dict() for m in mics], indent=2))
+        return 0
+
+    start_listening(
+        model_name=args.model,
+        device=args.device,
+        min_confidence=args.min_confidence,
+        tts_enabled=not args.no_tts,
+    )
+    return 0
 
 
 if __name__ == "__main__":
-    start_listening()
+    raise SystemExit(main())

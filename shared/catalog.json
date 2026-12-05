@@ -1,0 +1,107 @@
+{
+  "cards": {
+    "Knight": {
+      "cost": 3,
+      "aliases": ["knight", "night"],
+      "color": "#b2c5d7",
+      "glyph": "K"
+    },
+    "Archers": {
+      "cost": 3,
+      "aliases": ["archers", "archer"],
+      "color": "#dca9df",
+      "glyph": "A"
+    },
+    "Giant": {
+      "cost": 5,
+      "aliases": ["giant", "gaint"],
+      "color": "#e8a060",
+      "glyph": "G"
+    },
+    "Fireball": {
+      "cost": 4,
+      "aliases": ["fireball", "fire ball"],
+      "color": "#ffb455",
+      "glyph": "F"
+    },
+    "Valkyrie": {
+      "cost": 4,
+      "aliases": ["valkyrie", "valk", "valkery", "valkary"],
+      "color": "#f0a66a",
+      "glyph": "V"
+    },
+    "Mini P.E.K.K.A.": {
+      "cost": 4,
+      "aliases": [
+        "mini pekka",
+        "mini pecka",
+        "mini p e k k a",
+        "mini p.e.k.k.a",
+        "mini p.e.k.k.a.",
+        "minipekka"
+      ],
+      "color": "#729ed9",
+      "glyph": "P"
+    },
+    "Musketeer": {
+      "cost": 4,
+      "aliases": ["musketeer", "musket"],
+      "color": "#b88bd9",
+      "glyph": "MU"
+    },
+    "Arrows": {
+      "cost": 3,
+      "aliases": ["arrows", "arrow"],
+      "color": "#d1b58b",
+      "glyph": "AR"
+    },
+    "Minions": {
+      "cost": 3,
+      "aliases": ["minions", "minion"],
+      "color": "#658bd8",
+      "glyph": "M"
+    }
+  },
+  "locations": {
+    "left bridge": {
+      "normalized": [0.25, 0.50],
+      "svg": [100, 235],
+      "aliases": ["left bridge", "bridge left"]
+    },
+    "right bridge": {
+      "normalized": [0.75, 0.50],
+      "svg": [340, 235],
+      "aliases": ["right bridge", "bridge right"]
+    },
+    "middle": {
+      "normalized": [0.50, 0.65],
+      "svg": [220, 295],
+      "aliases": ["middle", "center", "centre", "mid"]
+    },
+    "left": {
+      "normalized": [0.25, 0.65],
+      "svg": [100, 295],
+      "aliases": ["left", "left lane", "left side"]
+    },
+    "right": {
+      "normalized": [0.75, 0.65],
+      "svg": [340, 295],
+      "aliases": ["right", "right lane", "right side"]
+    },
+    "back": {
+      "normalized": [0.50, 0.85],
+      "svg": [220, 365],
+      "aliases": ["back", "behind", "back middle", "back center"]
+    },
+    "back left": {
+      "normalized": [0.25, 0.85],
+      "svg": [100, 365],
+      "aliases": ["back left", "backside left", "lower left"]
+    },
+    "back right": {
+      "normalized": [0.75, 0.85],
+      "svg": [340, 365],
+      "aliases": ["back right", "backside right", "lower right"]
+    }
+  }
+}

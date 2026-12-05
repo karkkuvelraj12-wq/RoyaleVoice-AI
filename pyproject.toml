@@ -1,0 +1,45 @@
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+markers = [
+    "real_hardware: tests that require local microphone, ADB device, or downloaded Whisper weights",
+]
+
+[tool.coverage.run]
+source = ["shared", "controller", "vision", "voice", "bridge", "main"]
+omit = [
+    "vision/add_templates.py",
+    "vision/crop_collection.py",
+    "vision/live_test.py",
+    "vision/region_selector.py",
+    "vision/save_templates.py",
+    "voice/audio_test.py",
+    "voice/recognizer.py",
+    "voice/whisper_recognizer.py",
+    "voice/handsfree.py",
+]
+
+[tool.coverage.report]
+show_missing = true
+skip_empty = true
+exclude_lines = [
+    "pragma: no cover",
+    "if __name__ == .__main__.:",
+    "if TYPE_CHECKING:",
+]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+exclude = [".venv", "models", "assets"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W", "B", "UP"]
+ignore = ["E501"]
+
+[tool.mypy]
+python_version = "3.11"
+ignore_missing_imports = true
+check_untyped_defs = true
+warn_unused_ignores = true
+exclude = ["^\\.venv/", "^models/", "^tests/"]

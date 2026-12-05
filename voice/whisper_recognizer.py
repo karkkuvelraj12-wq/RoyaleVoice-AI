@@ -1,11 +1,12 @@
 
-import sounddevice as sd
-import numpy as np
-from faster_whisper import WhisperModel
-from command_parser import parse_commands
-from pathlib import Path
-import time
 import json
+import time
+from pathlib import Path
+
+import numpy as np
+import sounddevice as sd
+from command_parser import parse_commands
+from faster_whisper import WhisperModel
 
 SAMPLE_RATE = 16000
 DEVICE = 1

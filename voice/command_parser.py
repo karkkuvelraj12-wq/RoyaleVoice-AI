@@ -1,257 +1,317 @@
+"""M1 natural-language and short-command parser with ambiguity & conflict rejection."""
 
-import re
+from __future__ import annotations
+
 import json
+import re
+import time
+from dataclasses import dataclass
+from typing import TypedDict
+
 from rapidfuzz import fuzz
 
-CARDS = [
-    "Knight",
-    "Archers",
-    "Giant",
-    "Fireball",
-    "Valkyrie",
-    "Mini Pekka",
-    "Hog Rider",
-    "Wizard",
-    "Musketeer",
-    "Goblin Barrel",
-    "Skeleton Army",
-    "Arrows",
-    "Baby Dragon",
-    "Bomber",
-    "Witch",
-    "Prince",
-    "Mega Knight",
-    "Royal Giant",
-    "Ice Spirit",
-    "Tesla"
-]
+from shared.catalog import (
+    CANONICAL_CARDS,
+    CANONICAL_LOCATIONS,
+    CARD_ALIAS_MAP,
+    LOCATION_ALIAS_MAP,
+)
 
-ALIASES = {
-    "fire ball": "fireball",
-    "mini pecka": "mini pekka",
-    "mini p e k k a": "mini pekka",
-    "hog writer": "hog rider",
-    "valkery": "valkyrie",
-    "valkary": "valkyrie",
-    "valk": "valkyrie",
-    "archer": "archers",
-    "arrow": "arrows",
-    "gaint": "giant",
-    "centre": "middle",
-    "center": "middle",
-    "top": "upper",
-    "bottom": "lower"
+CARDS = list(CANONICAL_CARDS)
+LOCATIONS = list(CANONICAL_LOCATIONS)
+
+NEGATIVE_PATTERN = re.compile(
+    r"\b(?:not|never|no|cancel|abort|don\s*t|dont|do\s+not|stop\s+dropping|skip)\b",
+    re.IGNORECASE,
+)
+UNCERTAINTY_PATTERN = re.compile(
+    r"\b(?:or|maybe|either|perhaps|instead|probably|idk)\b",
+    re.IGNORECASE,
+)
+STOP_INTENT_PATTERN = re.compile(
+    r"^(?:emergency\s+stop|stop\s+(?:everything|all|now|listening)|halt|pause)$",
+    re.IGNORECASE,
+)
+
+ACTION_VERBS = {
+    "drop",
+    "deploy",
+    "place",
+    "send",
+    "cast",
+    "use",
+    "put",
+    "play",
+    "spawn",
+    "summon",
+    "throw",
+    "launch",
+}
+FILLER_WORDS = {
+    "a",
+    "an",
+    "the",
+    "at",
+    "in",
+    "on",
+    "to",
+    "into",
+    "onto",
+    "over",
+    "by",
+    "near",
+    "my",
+    "please",
+    "now",
+    "quickly",
+    "side",
+    "lane",
 }
 
+CONFLICT_GROUPS: tuple[tuple[str, str], ...] = (
+    ("left", "right"),
+    ("upper", "lower"),
+    ("front", "back"),
+    ("middle", "left"),
+    ("middle", "right"),
+)
 
-def normalize(text):
-    text = text.lower()
-    text = re.sub(r"[^\w\s]", " ", text)
-    text = " ".join(text.split())
 
-    for old, new in ALIASES.items():
-        text = re.sub(
-            r"\b" + re.escape(old) + r"\b",
-            new,
-            text
+class DeployCommand(TypedDict):
+    """Typed command schema passed from M1 -> M4 -> M3."""
+
+    card: str
+    location: str
+    action: str
+
+
+@dataclass(frozen=True)
+class ParseResult:
+    """Structured parse output including rejection reason and control intents."""
+
+    commands: list[DeployCommand]
+    rejected_reason: str | None = None
+    control_intent: str | None = None
+
+
+def normalize(text: str) -> str:
+    """Normalize speech transcript text into clean lowercase tokens."""
+    if not isinstance(text, str):
+        return ""
+    cleaned = text.lower()
+    cleaned = re.sub(r"[^\w\s]", " ", cleaned)
+    cleaned = " ".join(cleaned.split())
+    return cleaned
+
+
+def _find_cards_in_clause(clause: str, allow_fuzzy: bool = False) -> tuple[list[str], str]:
+    """Extract canonical card matches from a single command clause."""
+    remaining = f" {clause} "
+    found: list[str] = []
+
+    sorted_aliases = sorted(CARD_ALIAS_MAP.keys(), key=len, reverse=True)
+    for alias in sorted_aliases:
+        pattern = re.compile(r"(?<!\w)" + re.escape(alias) + r"(?!\w)")
+        matches = list(pattern.finditer(remaining))
+        if matches:
+            canonical = CARD_ALIAS_MAP[alias]
+            for _ in matches:
+                found.append(canonical)
+            remaining = pattern.sub(" ", remaining)
+
+    remaining_clean = " ".join(remaining.split())
+    if found:
+        return found, remaining_clean
+
+    if not allow_fuzzy:
+        return [], remaining_clean
+
+    tokens = [t for t in remaining_clean.split() if t not in ACTION_VERBS and t not in FILLER_WORDS]
+    candidates = tokens + [
+        f"{tokens[i]} {tokens[i + 1]}" for i in range(len(tokens) - 1)
+    ]
+    best_match: tuple[float, str, str] | None = None
+    second_score = 0.0
+
+    for cand in candidates:
+        if len(cand) < 4:
+            continue
+        for alias, canonical in CARD_ALIAS_MAP.items():
+            score = fuzz.ratio(cand, alias)
+            if best_match is None or score > best_match[0]:
+                if best_match is not None and best_match[1] != canonical:
+                    second_score = max(second_score, best_match[0])
+                best_match = (score, canonical, cand)
+            elif canonical != best_match[1]:
+                second_score = max(second_score, score)
+
+    if best_match and best_match[0] >= 90.0 and (best_match[0] - second_score) >= 12.0:
+        pat = re.compile(r"\b" + re.escape(best_match[2]) + r"\b")
+        remaining_clean = " ".join(pat.sub(" ", remaining_clean, count=1).split())
+        return [best_match[1]], remaining_clean
+
+    return [], remaining_clean
+
+
+def _resolve_location(text: str) -> tuple[str | None, str | None]:
+    """Resolve a single unambiguous arena location from the remaining clause text."""
+    padded = f" {text} "
+    tokens = set(text.split())
+    for first, second in CONFLICT_GROUPS:
+        if first in tokens and second in tokens:
+            return None, f"Conflicting location terms: {first} and {second}"
+
+    matched_locations: list[str] = []
+    remaining = padded
+    for alias in sorted(LOCATION_ALIAS_MAP.keys(), key=len, reverse=True):
+        pattern = re.compile(r"(?<!\w)" + re.escape(alias) + r"(?!\w)")
+        if pattern.search(remaining):
+            canonical = LOCATION_ALIAS_MAP[alias]
+            if canonical not in matched_locations:
+                matched_locations.append(canonical)
+            remaining = pattern.sub(" ", remaining)
+
+    if not matched_locations:
+        if "bridge" in tokens:
+            return None, "Ambiguous bridge location (specify left bridge or right bridge)"
+        return None, "Missing arena location"
+
+    if len(matched_locations) > 1:
+        return None, f"Conflicting locations: {', '.join(matched_locations)}"
+
+    leftover = [
+        tok
+        for tok in remaining.split()
+        if tok not in ACTION_VERBS and tok not in FILLER_WORDS
+    ]
+    if leftover:
+        return None, f"Unrecognized words in command: {' '.join(leftover)}"
+
+    return matched_locations[0], None
+
+
+def parse_commands_detailed(text: str, *, allow_fuzzy: bool = False) -> ParseResult:
+    """Parse natural-language or short commands with full validation details."""
+    normalized = normalize(text)
+    if not normalized:
+        return ParseResult(commands=[], rejected_reason="Empty transcript")
+
+    if STOP_INTENT_PATTERN.fullmatch(normalized):
+        return ParseResult(
+            commands=[],
+            rejected_reason="Control stop requested",
+            control_intent="emergency_stop",
         )
 
-    return text
-
-
-def parse_location(text):
-
-    def has(word):
-        return bool(
-            re.search(r"\b" + word + r"\b", text)
+    if NEGATIVE_PATTERN.search(normalized):
+        return ParseResult(
+            commands=[],
+            rejected_reason="Negative or cancel instruction rejected",
         )
 
-    upper = has("upper")
-    lower = has("lower")
-    left = has("left")
-    right = has("right")
-    middle = has("middle")
-    bridge = has("bridge")
-
-    if upper and lower:
-        return None
-
-    if left and right:
-        return None
-
-    if bridge:
-        if upper or lower or middle:
-            return None
-
-        if left:
-            return "left bridge"
-
-        if right:
-            return "right bridge"
-
-        return None
-
-    if middle and (left or right):
-        if upper or lower:
-            return None
-
-        return "left" if left else "right"
-
-    if left:
-        horizontal = "left"
-
-    elif right:
-        horizontal = "right"
-
-    elif middle:
-        horizontal = "middle"
-
-    else:
-        return None
-
-    if upper:
-        return "upper " + horizontal
-
-    if lower:
-        return "lower " + horizontal
-
-    return horizontal
-
-
-def find_card(text):
-
-    remaining = text
-    found = []
-
-    # Exact card matching first
-    for card in sorted(
-        CARDS, key=len, reverse=True
-    ):
-        pattern = (
-            r"\b" + re.escape(card.lower()) + r"\b"
+    if UNCERTAINTY_PATTERN.search(normalized):
+        return ParseResult(
+            commands=[],
+            rejected_reason="Ambiguous alternative ('or'/'maybe') rejected",
         )
 
-        if re.search(pattern, remaining):
-            found.append(card)
-            remaining = re.sub(
-                pattern, " ", remaining
-            )
-
-    if len(found) == 1:
-        return found[0], remaining
-
-    if len(found) > 1:
-        return None, text
-
-    # Extract possible card name
-    match = re.search(
-        r"\b(?:drop|deploy|place|send|cast|use)"
-        r"\s+(.+?)"
-        r"(?=\s+(?:in|on|at|to|left|right|"
-        r"upper|lower|middle|bridge)\b|$)",
-        text
+    raw_parts = re.split(
+        r"\s*(?:,?\s*\band\s+then\b|\bfollowed\s+by\b|\bafter\s+that\b|,?\s*\bthen\b|\band\b|,|;)\s*",
+        normalized,
     )
+    parts = [part.strip() for part in raw_parts if part and part.strip()]
+    if not parts:
+        return ParseResult(commands=[], rejected_reason="No command clauses found")
 
-    if not match:
-        return None, text
-
-    candidate = match.group(1).strip()
-    candidate = re.sub(
-        r"^(?:a|the)\s+", "", candidate
-    )
-
-    scores = sorted(
-        [
-            (
-                fuzz.ratio(candidate, card.lower()),
-                card
-            )
-            for card in CARDS
-        ],
-        reverse=True
-    )
-
-    best_score, best_card = scores[0]
-    second_score = scores[1][0]
-
-    # Reject uncertain matches
-    if best_score < 85:
-        return None, text
-
-    if best_score - second_score < 10:
-        return None, text
-
-    remaining = re.sub(
-        r"\b" + re.escape(candidate) + r"\b",
-        " ",
-        text,
-        count=1
-    )
-
-    print(
-        f"Suggested correction: "
-        f"{candidate} -> {best_card}"
-    )
-
-    # Do not execute guessed cards automatically
-    print("Uncertain card name. Repeat command.")
-
-    return None, text
-
-
-def parse_commands(text):
-
-    text = normalize(text)
-
-    if re.search(
-        r"\b(not|never|cancel|stop|don t)\b",
-        text
-    ):
-        return []
-
-    parts = re.split(
-        r"\b(?:and then|followed by|then|and)\b",
-        text
-    )
-
-    commands = []
-
+    commands: list[DeployCommand] = []
     for part in parts:
+        cards, remaining = _find_cards_in_clause(part, allow_fuzzy=allow_fuzzy)
+        if not cards:
+            return ParseResult(
+                commands=[],
+                rejected_reason=f"No supported card found in clause: '{part}'",
+            )
+        if len(cards) > 1:
+            return ParseResult(
+                commands=[],
+                rejected_reason=f"Ambiguous multiple cards in clause: {', '.join(cards)}",
+            )
 
-        card, remaining = find_card(part)
-
-        if card is None:
-            return []
-
-        location = parse_location(remaining)
-
-        if location is None:
-            return []
+        location, loc_error = _resolve_location(remaining)
+        if loc_error or location is None:
+            return ParseResult(
+                commands=[],
+                rejected_reason=loc_error or f"Invalid location in clause: '{part}'",
+            )
 
         commands.append({
-            "card": card,
+            "card": cards[0],
             "location": location,
-            "action": "deploy"
+            "action": "deploy",
         })
 
-    return commands
+    return ParseResult(commands=commands)
+
+
+def parse_commands(text: str, *, allow_fuzzy: bool = False) -> list[DeployCommand]:
+    """Parse text into ordered DeployCommand dicts, returning [] if invalid or ambiguous."""
+    return parse_commands_detailed(text, allow_fuzzy=allow_fuzzy).commands
+
+
+class CommandDeduplicator:
+    """Prevents accidental duplicate voice command submissions within a cooldown window."""
+
+    def __init__(self, cooldown_seconds: float = 2.5) -> None:
+        if cooldown_seconds < 0:
+            raise ValueError("cooldown_seconds must be non-negative")
+        self.cooldown_seconds = float(cooldown_seconds)
+        self._last_signature: str | None = None
+        self._last_timestamp: float = 0.0
+
+    @staticmethod
+    def signature(commands: list[DeployCommand]) -> str:
+        """Compute deterministic signature for an ordered command list."""
+        return json.dumps(commands, sort_keys=True, separators=(",", ":"))
+
+    def is_duplicate(
+        self,
+        commands: list[DeployCommand],
+        now: float | None = None,
+    ) -> bool:
+        """Return True if identical commands were accepted within cooldown_seconds."""
+        if not commands or self.cooldown_seconds == 0:
+            return False
+        ts = time.monotonic() if now is None else now
+        sig = self.signature(commands)
+        return (
+            self._last_signature == sig
+            and (ts - self._last_timestamp) < self.cooldown_seconds
+        )
+
+    def record(self, commands: list[DeployCommand], now: float | None = None) -> None:
+        """Record an accepted command sequence."""
+        if not commands:
+            return
+        self._last_signature = self.signature(commands)
+        self._last_timestamp = time.monotonic() if now is None else now
+
+    def reset(self) -> None:
+        """Clear recorded command history."""
+        self._last_signature = None
+        self._last_timestamp = 0.0
 
 
 if __name__ == "__main__":
-
-    print("RoyaleVoice Enhanced Command Engine")
-
+    print("RoyaleVoice Command Engine V3")
     while True:
-
-        text = input("\nEnter command: ")
-
-        if text.lower() == "exit":
+        try:
+            text = input("\nEnter command: ")
+        except EOFError:
             break
-
-        commands = parse_commands(text)
-
-        if commands:
-            print(json.dumps(commands, indent=4))
-
+        if text.strip().lower() == "exit":
+            break
+        result = parse_commands_detailed(text)
+        if result.commands:
+            print(json.dumps(result.commands, indent=4))
         else:
-            print("Invalid command. Please repeat.")
+            print(f"Rejected: {result.rejected_reason}")

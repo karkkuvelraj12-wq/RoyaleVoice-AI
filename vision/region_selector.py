@@ -1,7 +1,9 @@
 
-import cv2
 import json
 from pathlib import Path
+
+import cv2
+
 from vision.screen_capture import capture_screen
 
 ROOT = Path(__file__).resolve().parents[1]

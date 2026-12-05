@@ -1,9 +1,10 @@
 
-import queue
 import json
-import sounddevice as sd
-from vosk import Model, KaldiRecognizer
+import queue
 from pathlib import Path
+
+import sounddevice as sd
+from vosk import KaldiRecognizer, Model
 
 MODEL_PATH = (
     Path(__file__).resolve().parent.parent
@@ -11,7 +12,7 @@ MODEL_PATH = (
     / "vosk-model-small-en-us-0.15"
 )
 
-audio_queue = queue.Queue()
+audio_queue: queue.Queue[bytes] = queue.Queue()
 
 def callback(indata, frames, time, status):
     if status:
